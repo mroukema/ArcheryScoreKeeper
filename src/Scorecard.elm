@@ -1,4 +1,4 @@
-module Scorecard exposing (End, Entry, Saved, Scorecard, addEnd, decode, encode, endFromShots, endTotal, positions, total)
+module Scorecard exposing (End, Entry, Saved, Scorecard, addEnd, decode, encode, endFromShots, endTotal, positions, total, xCount)
 
 {-| The finished ends of a round, and how everything is stored in the browser.
 -}
@@ -52,6 +52,15 @@ total scorecard =
     List.sum (List.map endTotal (Dict.values scorecard))
 
 
+{-| How many arrows scored an X, for breaking ties.
+-}
+xCount : Scorecard -> Int
+xCount scorecard =
+    List.concat (Dict.values scorecard)
+        |> List.filter (\entry -> entry.score.label == "X")
+        |> List.length
+
+
 {-| Where every arrow landed, or Nothing if that is not known for all of them.
 -}
 positions : End -> Maybe (List FloatPosition)
@@ -78,6 +87,7 @@ encode saved =
         Encode.object
             [ ( "target", Encode.string (faceName saved.round.face) )
             , ( "innerX", Encode.bool saved.round.innerX )
+            , ( "arrows", Encode.int saved.round.arrows )
             , ( "ends", Encode.list (Encode.list encodeEntry) (Dict.values saved.scorecard) )
             , ( "currentEnd", Encode.list (Encode.object << encodePosition) saved.currentEnd )
             ]
@@ -135,13 +145,29 @@ savedDecoder =
 
 roundDecoder : Decoder Round
 roundDecoder =
-    Decode.map2 Round
+    Decode.map3 Round
         (Decode.map (Maybe.withDefault Target.defaultRound.face)
             (Decode.maybe (Decode.field "target" faceDecoder))
         )
         (Decode.map (Maybe.withDefault Target.defaultRound.innerX)
             (Decode.maybe (Decode.field "innerX" Decode.bool))
         )
+        (Decode.map (Maybe.withDefault Target.defaultRound.arrows)
+            (Decode.maybe (Decode.field "arrows" arrowsDecoder))
+        )
+
+
+arrowsDecoder : Decoder Int
+arrowsDecoder =
+    Decode.int
+        |> Decode.andThen
+            (\arrows ->
+                if List.member arrows Target.arrowChoices then
+                    Decode.succeed arrows
+
+                else
+                    Decode.fail ("Unexpected number of arrows " ++ String.fromInt arrows)
+            )
 
 
 faceDecoder : Decoder Face

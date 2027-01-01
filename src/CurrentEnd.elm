@@ -476,8 +476,11 @@ summary title model =
                 |> List.map (.score >> .value)
                 |> List.sum
     in
-    Element.row [ Element.spacing 12 ]
-        (Element.text title
-            :: List.map (label >> Element.text) (List.range 1 model.size)
-            ++ [ Element.text ("Total " ++ String.fromInt total) ]
-        )
+    -- A wrapped row sticks out by half its spacing, which would make the page
+    -- scroll sideways on a phone.
+    Element.el [ Element.width Element.fill, Element.clip ] <|
+        Element.wrappedRow [ Element.width Element.fill, Element.spacing 12 ]
+            (Element.text title
+                :: List.map (label >> Element.text) (List.range 1 model.size)
+                ++ [ Element.text ("Total " ++ String.fromInt total) ]
+            )
