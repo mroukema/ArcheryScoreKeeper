@@ -256,7 +256,7 @@ view : Model -> Html Msg
 view model =
     Element.layout []
         (Element.column []
-            [ Target.targetElement model (CurrentEnd.overlay model.currentEnd)
+            [ Target.targetElement model (CurrentEnd.overlay model.round model.currentEnd)
                 |> Element.map CurrentEndMsg
             , CurrentEnd.summary (currentEndTitle model) model.currentEnd
             , currentEndControls model
