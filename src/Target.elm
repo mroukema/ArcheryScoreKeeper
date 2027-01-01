@@ -1,4 +1,4 @@
-module Target exposing (Face(..), Round, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, viewBox)
+module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, viewBox)
 
 import String exposing (fromFloat, fromInt)
 import Svg exposing (svg, Attribute, Svg)
@@ -17,12 +17,13 @@ type Face
     | Field
 
 
-{-| What a round is shot on. With `innerX` an arrow touching the X line scores
+{-| What a round is shot on, and how many arrows an end has. With `innerX` an arrow touching the X line scores
 down, so only arrows completely inside it are an X. Otherwise it scores up.
 -}
 type alias Round =
     { face : Face
     , innerX : Bool
+    , arrows : Int
     }
 
 
@@ -30,7 +31,13 @@ defaultRound : Round
 defaultRound =
     { face = TenRing
     , innerX = True
+    , arrows = 3
     }
+
+
+arrowChoices : List Int
+arrowChoices =
+    [ 3, 4, 5, 6 ]
 
 
 scoreArrow : Round -> ArrowSpec -> Shot

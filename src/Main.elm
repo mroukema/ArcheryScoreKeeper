@@ -45,7 +45,7 @@ init flags =
     ( { initialModel
         | round = saved.round
         , scorecard = saved.scorecard
-        , currentEnd = CurrentEnd.fromPositions saved.round arrowsPerEnd saved.currentEnd
+        , currentEnd = CurrentEnd.fromPositions saved.round saved.round.arrows saved.currentEnd
       }
     , getViewport
     )
@@ -93,15 +93,10 @@ initialModel =
     Model
         Nothing
         Target.defaultRound
-        (CurrentEnd.init arrowsPerEnd)
+        (CurrentEnd.init Target.defaultRound.arrows)
         Dict.empty
         False
         Nothing
-
-
-arrowsPerEnd : Int
-arrowsPerEnd =
-    3
 
 
 
@@ -129,7 +124,7 @@ update msg model =
                 save True
                     ( { model
                         | round = round
-                        , currentEnd = CurrentEnd.fromPositions round arrowsPerEnd (CurrentEnd.positions model.currentEnd)
+                        , currentEnd = CurrentEnd.fromPositions round round.arrows (CurrentEnd.positions model.currentEnd)
                       }
                     , Cmd.none
                     )
@@ -153,7 +148,7 @@ update msg model =
                     save True
                         ( { model
                             | scorecard = Scorecard.addEnd (Scorecard.endFromShots shots) model.scorecard
-                            , currentEnd = CurrentEnd.init arrowsPerEnd
+                            , currentEnd = CurrentEnd.init model.round.arrows
                           }
                         , Cmd.none
                         )
@@ -190,7 +185,14 @@ update msg model =
             ( { model | confirmingNewRound = False }, Cmd.none )
 
         ConfirmedNewRound ->
-            save True ( { initialModel | viewport = model.viewport, round = model.round }, Cmd.none )
+            save True
+                ( { initialModel
+                    | viewport = model.viewport
+                    , round = model.round
+                    , currentEnd = CurrentEnd.init model.round.arrows
+                  }
+                , Cmd.none
+                )
 
         NoOp ->
             ( model, Cmd.none )
@@ -291,7 +293,7 @@ currentEndControls model =
             Element.none
 
 
-{-| The target and the line rule can be changed until the first end is saved, so
+{-| The target, line rule and arrows per end can be changed until the first end is saved, so
 that every end of a round is scored the same way.
 -}
 roundControls : Model -> Element Msg
@@ -308,10 +310,16 @@ roundControls { round, scorecard } =
                 , choice (not round.innerX) (ChoseRound { round | innerX = False }) "Scores Up"
                 , choice round.innerX (ChoseRound { round | innerX = True }) "Scores Down"
                 ]
+            , Element.row [ Element.spacing 12 ]
+                (text "Arrows per end"
+                    :: List.map
+                        (\arrows -> choice (round.arrows == arrows) (ChoseRound { round | arrows = arrows }) (String.fromInt arrows))
+                        Target.arrowChoices
+                )
             ]
 
     else
-        text <|
+        Element.paragraph [] [ text <|
             (case round.face of
                 TenRing ->
                     "Ten ring target"
@@ -325,6 +333,8 @@ roundControls { round, scorecard } =
                     else
                         ", X line scores up"
                    )
+                ++ (", " ++ String.fromInt round.arrows ++ " arrows per end")
+            ]
 
 
 newRoundControls : Model -> Element Msg
@@ -393,7 +403,7 @@ targetScorecard : Model -> Element Msg
 targetScorecard model =
     Element.column [ Element.spacing 6 ]
         (List.map (renderScoringEnd model.editing) (Dict.toList model.scorecard)
-            ++ [ text ("Total " ++ String.fromInt (Scorecard.total model.scorecard)) ]
+            ++ [ text ("Total " ++ String.fromInt (Scorecard.total model.scorecard) ++ ", " ++ String.fromInt (Scorecard.xCount model.scorecard) ++ " X") ]
         )
 
 
