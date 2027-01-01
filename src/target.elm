@@ -267,6 +267,7 @@ targetElement { viewport } elementId target overlay =
         , SvgAttr.height "100%"
         , SvgAttr.viewBox <| viewBoxToAttributeString target.viewBox
         , SvgAttr.id elementId
+        , SvgAttr.style "touch-action: manipulation"
         ]
         (target.view :: overlay)
         |> Element.html
