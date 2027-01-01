@@ -15,7 +15,7 @@ import Ports
 import Scorecard exposing (End, Scorecard)
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
-import Target exposing (fieldTargetElement, tenRingTargetElement)
+import Target exposing (tenRingTargetElement)
 import Task
 import Types exposing (Score)
 
@@ -243,7 +243,6 @@ view model =
             , Element.el [ Element.spacing 12 ] <| text "Scorecard"
             , targetScorecard model
             , newRoundControls model
-            , fieldTargetElement model []
             ])
 
 
