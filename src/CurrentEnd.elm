@@ -1,4 +1,4 @@
-module CurrentEnd exposing (Model, Msg, init, overlay, scores, subscriptions, summary, update)
+module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, subscriptions, summary, update)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 ten ring target, and scoring them.
@@ -15,7 +15,7 @@ import Svg.Attributes as SvgAttr
 import Svg.Events
 import Target
 import Task
-import Types exposing (FloatPosition, Score, Shot)
+import Types exposing (FloatPosition, Shot)
 
 
 
@@ -60,16 +60,41 @@ firstEmpty model =
         |> List.head
 
 
-{-| The scores in shooting order, once every arrow has been placed.
+{-| The shots in shooting order, once every arrow has been placed.
 -}
-scores : Model -> Maybe (List Score)
-scores model =
+finished : Model -> Maybe (List Shot)
+finished model =
     case firstEmpty model of
         Just _ ->
             Nothing
 
         Nothing ->
-            Just (List.map .score (Dict.values model.shots))
+            Just (Dict.values model.shots)
+
+
+{-| Where the arrows placed so far are on the target.
+-}
+positions : Model -> List FloatPosition
+positions model =
+    List.map (.arrow >> .pos) (Dict.values model.shots)
+
+
+{-| An end with arrows already placed, ready for the next one if there is room.
+-}
+fromPositions : Int -> List FloatPosition -> Model
+fromPositions size placed =
+    let
+        model =
+            List.take size placed
+                |> List.indexedMap (\index pos -> ( index + 1, pos ))
+                |> List.foldl (\( index, pos ) -> setShot index pos) (init size)
+    in
+    { model | selected = firstEmpty model }
+
+
+isDragging : Model -> Bool
+isDragging model =
+    model.drag /= Nothing
 
 
 
@@ -438,8 +463,8 @@ onTouchStart =
         (Decode.map (\pos -> ( TouchStarted pos, True )) touchPosition)
 
 
-summary : Model -> Element msg
-summary model =
+summary : String -> Model -> Element msg
+summary title model =
     let
         label index =
             Dict.get index model.shots
@@ -452,7 +477,7 @@ summary model =
                 |> List.sum
     in
     Element.row [ Element.spacing 12 ]
-        (Element.text "Current End"
+        (Element.text title
             :: List.map (label >> Element.text) (List.range 1 model.size)
             ++ [ Element.text ("Total " ++ String.fromInt total) ]
         )
