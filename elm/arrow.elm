@@ -1,4 +1,4 @@
-module Arrow exposing (ArrowSpec, arrow, arrowBase, arrowSpecToArrowSvg, arrowSpecToDragArrowSvg, arrowSpecToSelectedArrowSvg, arrowSvgView, defaultArrow, deselectOnClick, deselectOnMouseUp, endArrowDragOnMouseUp, offsetToPosition, selectOnClick, selectionHighlight, startDragOnPressedMouseMove)
+module ArrowOld exposing (ArrowSpec, arrow, arrowBase, arrowSpecToArrowSvg, arrowSpecToDragArrowSvg, arrowSpecToSelectedArrowSvg, arrowSvgView, defaultArrow, deselectOnClick, deselectOnMouseUp, endArrowDragOnMouseUp, offsetToPosition, selectOnClick, selectionHighlight, startDragOnPressedMouseMove)
 
 -- user imports
 

@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 841 1189" width="841" height="1189">
+  <defs>
+    <!-- Subtle forest backdrop gradient -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6b8e3d"/>
+      <stop offset="50%" stop-color="#87ab4e"/>
+      <stop offset="100%" stop-color="#587730"/>
+    </linearGradient>
+
+    <!-- Tree bark gradient -->
+    <linearGradient id="barkGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5a4332"/>
+      <stop offset="45%" stop-color="#7c604b"/>
+      <stop offset="80%" stop-color="#9a7e67"/>
+      <stop offset="100%" stop-color="#4c3829"/>
+    </linearGradient>
+
+    <!-- Bear fur shading -->
+    <radialGradient id="furGrad" cx="55%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#2b2d30"/>
+      <stop offset="70%" stop-color="#161719"/>
+      <stop offset="100%" stop-color="#0b0c0d"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Target Sheet Background (Standard A0 / IFAA Group 1 aspect ratio 84.1 x 118.9 cm) -->
+  <rect x="0" y="0" width="841" height="1189" fill="url(#bgGrad)"/>
+
+  <!-- Stylized Pine Foliage Accents -->
+  <g fill="#476324" opacity="0.45">
+    <circle cx="110" cy="140" r="130"/>
+    <circle cx="720" cy="180" r="160"/>
+    <circle cx="680" cy="520" r="180"/>
+    <circle cx="710" cy="940" r="170"/>
+    <circle cx="120" cy="860" r="140"/>
+  </g>
+  <g fill="#a3c468" opacity="0.35">
+    <circle cx="620" cy="140" r="110"/>
+    <circle cx="750" cy="400" r="120"/>
+    <circle cx="730" cy="780" r="130"/>
+    <circle cx="90" cy="540" r="100"/>
+  </g>
+
+  <!-- Tree Trunk -->
+  <g id="tree-trunk">
+    <path d="M 155,0 L 345,0 L 365,1189 L 175,1189 Z" fill="url(#barkGrad)"/>
+    <!-- Bark texture lines -->
+    <g stroke="#3e2d20" stroke-width="3" fill="none" opacity="0.6">
+      <path d="M 195,0 Q 205,300 198,600 T 210,1189"/>
+      <path d="M 235,0 Q 225,280 242,580 T 238,1189"/>
+      <path d="M 278,0 Q 290,340 275,680 T 292,1189"/>
+      <path d="M 315,0 Q 308,310 322,640 T 330,1189"/>
+    </g>
+  </g>
+
+  <!-- Bear Left Paw gripping back side of tree -->
+  <g id="bear-far-paw" fill="#18191b" stroke="#09090a" stroke-width="2">
+    <path d="M 168,485 C 138,485 130,515 132,545 C 134,572 145,592 172,592 Z"/>
+    <!-- Claws -->
+    <path d="M 138,502 Q 124,506 126,515" fill="none" stroke="#d8d2c5" stroke-width="3" stroke-linecap="round"/>
+    <path d="M 133,525 Q 119,530 122,539" fill="none" stroke="#d8d2c5" stroke-width="3" stroke-linecap="round"/>
+    <path d="M 135,549 Q 121,554 125,563" fill="none" stroke="#d8d2c5" stroke-width="3" stroke-linecap="round"/>
+    <path d="M 142,571 Q 129,576 134,584" fill="none" stroke="#d8d2c5" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- Climbing Black Bear Silhouette -->
+  <g id="black-bear">
+    <!-- Main Torso, Back, Rump & Hind Leg -->
+    <path d="M 380,275
+             C 420,250 480,260 535,305
+             C 610,365 675,470 705,590
+             C 730,695 720,815 660,900
+             C 605,975 495,1035 368,1115
+             L 360,975
+             C 415,935 445,900 455,850
+             C 415,840 375,825 340,835
+             C 300,850 265,860 245,830
+             C 225,800 230,745 260,725
+             C 295,705 345,715 395,710
+             C 390,645 385,595 385,545
+             C 325,535 260,510 205,475
+             C 175,455 170,415 190,395
+             C 210,378 245,395 280,412
+             C 320,430 355,435 380,430
+             Z"
+          fill="url(#furGrad)"/>
+
+    <!-- Ears -->
+    <circle cx="385" cy="242" r="28" fill="#141517"/>
+    <circle cx="386" cy="244" r="14" fill="#2b2927"/>
+    <circle cx="502" cy="252" r="27" fill="#141517"/>
+    <circle cx="500" cy="254" r="13" fill="#2b2927"/>
+
+    <!-- Head -->
+    <ellipse cx="442" cy="315" rx="68" ry="74" fill="url(#furGrad)"/>
+
+    <!-- Muzzle / Snout -->
+    <path d="M 412,315
+             C 412,292 465,292 468,315
+             C 472,348 462,382 440,384
+             C 416,384 408,348 412,315 Z"
+          fill="#9d8368"/>
+    <!-- Nose Bridge & Nose Pad -->
+    <path d="M 426,305 L 452,305 L 448,352 L 428,352 Z" fill="#6e5a47" opacity="0.6"/>
+    <ellipse cx="439" cy="358" rx="18" ry="12" fill="#121214"/>
+    <circle cx="432" cy="357" r="3.5" fill="#000000"/>
+    <circle cx="446" cy="357" r="3.5" fill="#000000"/>
+    <!-- Mouth line -->
+    <path d="M 422,374 Q 439,380 456,374" fill="none" stroke="#221c17" stroke-width="2.5"/>
+
+    <!-- Eyes -->
+    <circle cx="408" cy="306" r="5.5" fill="#c9933b"/>
+    <circle cx="408" cy="306" r="2.5" fill="#090909"/>
+    <circle cx="472" cy="308" r="5.5" fill="#c9933b"/>
+    <circle cx="472" cy="308" r="2.5" fill="#090909"/>
+
+    <!-- Upper Right Paw Claws (on tree trunk) -->
+    <g fill="none" stroke="#e2dcd0" stroke-width="3.5" stroke-linecap="round">
+      <path d="M 206,396 Q 194,380 186,386"/>
+      <path d="M 192,408 Q 178,395 172,402"/>
+      <path d="M 184,424 Q 169,414 165,422"/>
+      <path d="M 182,442 Q 168,435 166,444"/>
+    </g>
+
+    <!-- Lower Right Hind Paw Claws (on tree trunk) -->
+    <g fill="none" stroke="#e2dcd0" stroke-width="3.5" stroke-linecap="round">
+      <path d="M 278,726 Q 272,708 263,712"/>
+      <path d="M 262,732 Q 254,715 246,720"/>
+      <path d="M 248,743 Q 238,728 232,734"/>
+      <path d="M 240,758 Q 228,746 224,754"/>
+    </g>
+  </g>
+
+  <!-- IFAA Group 1 Official Scoring Zone Lines -->
+  <g id="scoring-zones" fill="none" stroke="#ffffff" stroke-width="2.5">
+    <!-- Outer Wound / Body Scoring Line (aligned around head, torso & hip) -->
+    <path d="M 366,345
+             C 350,275 415,248 475,275
+             C 510,290 525,318 532,336
+             C 595,365 645,445 675,565
+             C 705,685 715,825 655,895
+             C 595,960 485,955 445,875
+             C 420,825 425,745 415,675
+             C 405,605 375,545 366,470
+             Z"/>
+
+    <!-- Inner Vital / Kill Zone Capsule (Group 1: 8.75" wide x 14.25" long, tilted ~16 deg) -->
+    <g transform="translate(505, 605) rotate(-16)">
+      <rect x="-108" y="-182" width="216" height="364" rx="108" ry="108"/>
+    </g>
+  </g>
+
+  <!-- Target Identification Footer -->
+  <g transform="translate(65, 1085)" font-family="Arial, Helvetica, sans-serif" fill="#ffffff">
+    <circle cx="30" cy="30" r="26" fill="#ffffff" stroke="#b22222" stroke-width="3"/>
+    <text x="30" y="34" font-size="11" font-weight="bold" text-anchor="middle" fill="#1a1a1a">IFAA</text>
+    <text x="70" y="25" font-size="14" font-weight="bold">GROUP 1 — BLACK BEAR</text>
+    <text x="70" y="44" font-size="11" opacity="0.9">Animal Round Target Face (84.1 × 118.9 cm)</text>
+  </g>
+</svg>

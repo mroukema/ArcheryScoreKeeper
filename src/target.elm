@@ -1,13 +1,12 @@
-module Target exposing (Target, defaultScoringOptions, scorePos, target, tenRingTarget, translateClientToSvgCoordinates, viewBoxToAttributeString)
+module Target exposing (Target, defaultScoringOptions, distance, fieldTarget, fieldTargetElement, pageToTargetCoordinates, scorePos, tenRingTarget, tenRingTargetElement, tenRingTargetId, viewBoxToAttributeString)
 
-import Arrow
-import Score exposing (Score)
-import Shot exposing (Shot)
 import String exposing (fromFloat, fromInt)
-import Svg exposing (..)
-import Svg.Attributes exposing (..)
+import Svg exposing (svg, Attribute, Svg)
+import Svg.Attributes exposing (x, y, width, height, viewBox, cx, cy, r, fill, stroke, strokeWidth, d, id, version)
+import Svg.Attributes as SvgAttr
 import Types exposing (..)
-
+import Element exposing (Element, px) 
+import Browser.Dom as Dom
 
 
 --Model
@@ -22,21 +21,16 @@ viewBoxToAttributeString viewBox =
         ++ " "
         ++ fromFloat viewBox.width
         ++ " "
-        ++ fromFloat viewBox.width
+        ++ fromFloat viewBox.height
 
 
-translateClientToSvgCoordinates : BoundingBox -> ViewBox -> IntPosition -> FloatPosition
-translateClientToSvgCoordinates boundingBox viewBox clientPos =
-    { x =
-        ((toFloat clientPos.x - boundingBox.left)
-            * (viewBox.width / boundingBox.width)
-        )
-            + viewBox.left
-    , y =
-        ((toFloat clientPos.y - boundingBox.top)
-            * (viewBox.height / boundingBox.height)
-        )
-            + viewBox.top
+{-| Convert a position on the page to target units, given where the target
+element is on the page.
+-}
+pageToTargetCoordinates : { a | x : Float, y : Float, width : Float, height : Float } -> ViewBox -> FloatPosition -> FloatPosition
+pageToTargetCoordinates element viewBox pos =
+    { x = (pos.x - element.x) * (viewBox.width / element.width) + viewBox.left
+    , y = (pos.y - element.y) * (viewBox.height / element.height) + viewBox.top
     }
 
 
@@ -61,7 +55,7 @@ defaultScoringOptions =
     }
 
 
-scorePos : ScoringOptions -> TargetSpec -> Arrow.ArrowSpec -> Shot
+scorePos : ScoringOptions -> TargetSpec -> ArrowSpec -> Shot
 scorePos options targetSpec arrow =
     List.foldr (foldOp options) (compareShot arrow) targetSpec
 
@@ -109,7 +103,7 @@ targetScoreGreater targetSpec currentShot =
     targetSpec.score.value > currentShot.score.value
 
 
-withinRingBounds : LineBreakOption -> Float -> Arrow.ArrowSpec -> Bool
+withinRingBounds : LineBreakOption -> Float -> ArrowSpec -> Bool
 withinRingBounds lineBreak targetRingRadius arrow =
     let
         lineBreakDistanceCorrection =
@@ -126,7 +120,7 @@ withinRingBounds lineBreak targetRingRadius arrow =
     targetRingRadius > (distanceFromCenter arrow.pos + lineBreakDistanceCorrection)
 
 
-compareShot : Arrow.ArrowSpec -> Shot
+compareShot : ArrowSpec -> Shot
 compareShot arrow =
     Shot
         arrow
@@ -185,7 +179,15 @@ tenRingSpec =
     , TargetRingSpec 1.9 0.1 "#fff535" "black" (Score "X" 10)
     ]
 
-
+fieldTargetSpec : TargetSpec
+fieldTargetSpec =
+    [ TargetRingSpec 39.5 0.1 "black" "white" (Score "1" 1)
+    , TargetRingSpec 31.2 0.1 "black" "white" (Score "2" 2)
+    , TargetRingSpec 23.5 0.1 "black" "white" (Score "3" 3)
+    , TargetRingSpec 15.5 0.1 "black" "white" (Score "4" 4)
+    , TargetRingSpec 7.5 0.1 "#FFE552" "none" (Score "5" 5)
+    , TargetRingSpec 3.5 0.1 "none" "black" (Score "5" 5)
+    ]
 
 -- View
 
@@ -219,13 +221,12 @@ centerCrossHair =
     Svg.path [ d "M -0.2 0 L 0.2 0 M 0 -0.2 L 0 0.2", stroke "black", strokeWidth "0.1", id "Center" ] []
 
 
-target : Target msg
-target =
-    { view = targetGenerator tenRingSpec
-    , spec = tenRingSpec
-    , viewBox = ViewBox -45 -45 90 90
+fieldTarget : Target msg
+fieldTarget =
+    { view = targetGenerator fieldTargetSpec
+    , spec = fieldTargetSpec
+    , viewBox = ViewBox -40 -40 80 80
     }
-
 
 tenRingTarget : Target msg
 tenRingTarget =
@@ -233,3 +234,40 @@ tenRingTarget =
     , spec = tenRingSpec
     , viewBox = ViewBox -45 -45 90 90
     }
+
+fieldTargetElement : { a | viewport : Maybe Dom.Viewport } -> List (Svg msg) -> Element msg
+fieldTargetElement model overlay =
+    targetElement model "FieldTarget" fieldTarget overlay
+
+
+tenRingTargetId : String
+tenRingTargetId =
+    "TenRingTarget"
+
+
+tenRingTargetElement : { a | viewport : Maybe Dom.Viewport } -> List (Svg msg) -> Element msg
+tenRingTargetElement model overlay =
+    targetElement model tenRingTargetId tenRingTarget overlay
+
+
+targetElement : { a | viewport : Maybe Dom.Viewport } -> String -> Target msg -> List (Svg msg) -> Element msg
+targetElement { viewport } elementId target overlay =
+    let
+        size =
+            case viewport of
+                Just value ->
+                    min (floor value.viewport.width) (floor value.viewport.height) |> px
+
+                Nothing ->
+                    0 |> px
+    in
+    svg
+        [ SvgAttr.version "1.1"
+        , SvgAttr.width "100%"
+        , SvgAttr.height "100%"
+        , SvgAttr.viewBox <| viewBoxToAttributeString target.viewBox
+        , SvgAttr.id elementId
+        ]
+        (target.view :: overlay)
+        |> Element.html
+        |> Element.el [ Element.height size, Element.width size ]
