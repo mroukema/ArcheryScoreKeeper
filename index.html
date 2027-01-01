@@ -1,11 +1,8 @@
 <!doctype html>
-<html class="mdc-typography">
+<html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="style.css" />
-    <link
-        rel="stylesheet"
-        href="https://unpkg.com/material-components-web@latest/dist/material-components-web.min.css">
   </head>
   <body>
     <div id="elmMain"></div>
@@ -36,6 +33,14 @@
                 console.warn("Could not save the scorecard", e);
             }
         });
+
+        // Keep a copy for offline use. Only on the published site, so that local
+        // development always shows the latest build.
+        if (location.protocol === "https:" && "serviceWorker" in navigator) {
+            navigator.serviceWorker.register("sw.js").catch(function (e) {
+                console.warn("Offline use is not available", e);
+            });
+        }
     })();
     </script>
   </body>
