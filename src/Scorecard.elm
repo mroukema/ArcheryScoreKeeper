@@ -6,6 +6,7 @@ module Scorecard exposing (End, Entry, Saved, Scorecard, addEnd, decode, encode,
 import Dict exposing (Dict)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
+import Target exposing (Face(..), Round)
 import Types exposing (FloatPosition, Score, Shot)
 
 
@@ -65,7 +66,8 @@ positions end =
 {-| What is kept between visits. `currentEnd` is the arrows placed so far.
 -}
 type alias Saved =
-    { scorecard : Scorecard
+    { round : Round
+    , scorecard : Scorecard
     , currentEnd : List FloatPosition
     }
 
@@ -74,9 +76,21 @@ encode : Saved -> String
 encode saved =
     Encode.encode 0 <|
         Encode.object
-            [ ( "ends", Encode.list (Encode.list encodeEntry) (Dict.values saved.scorecard) )
+            [ ( "target", Encode.string (faceName saved.round.face) )
+            , ( "innerX", Encode.bool saved.round.innerX )
+            , ( "ends", Encode.list (Encode.list encodeEntry) (Dict.values saved.scorecard) )
             , ( "currentEnd", Encode.list (Encode.object << encodePosition) saved.currentEnd )
             ]
+
+
+faceName : Face -> String
+faceName face =
+    case face of
+        TenRing ->
+            "tenRing"
+
+        Field ->
+            "field"
 
 
 encodeEntry : Entry -> Encode.Value
@@ -102,19 +116,48 @@ decode : Maybe String -> Saved
 decode saved =
     saved
         |> Maybe.andThen (Decode.decodeString savedDecoder >> Result.toMaybe)
-        |> Maybe.withDefault (Saved Dict.empty [])
+        |> Maybe.withDefault (Saved Target.defaultRound Dict.empty [])
 
 
-{-| The first version of the app stored only the list of ends.
+{-| The first version of the app stored only the list of ends. Before the field
+target was added there was no round.
 -}
 savedDecoder : Decoder Saved
 savedDecoder =
     Decode.oneOf
-        [ Decode.map2 Saved
+        [ Decode.map3 Saved
+            roundDecoder
             (Decode.field "ends" scorecardDecoder)
             (Decode.field "currentEnd" (Decode.list positionDecoder))
-        , Decode.map (\scorecard -> Saved scorecard []) scorecardDecoder
+        , Decode.map (\scorecard -> Saved Target.defaultRound scorecard []) scorecardDecoder
         ]
+
+
+roundDecoder : Decoder Round
+roundDecoder =
+    Decode.map2 Round
+        (Decode.map (Maybe.withDefault Target.defaultRound.face)
+            (Decode.maybe (Decode.field "target" faceDecoder))
+        )
+        (Decode.map (Maybe.withDefault Target.defaultRound.innerX)
+            (Decode.maybe (Decode.field "innerX" Decode.bool))
+        )
+
+
+faceDecoder : Decoder Face
+faceDecoder =
+    Decode.string
+        |> Decode.andThen
+            (\name ->
+                if name == faceName Field then
+                    Decode.succeed Field
+
+                else if name == faceName TenRing then
+                    Decode.succeed TenRing
+
+                else
+                    Decode.fail ("Unknown target " ++ name)
+            )
 
 
 scorecardDecoder : Decoder Scorecard

@@ -15,7 +15,7 @@ import Ports
 import Scorecard exposing (End, Scorecard)
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
-import Target exposing (tenRingTargetElement)
+import Target exposing (Face(..), Round)
 import Task
 import Types exposing (Score)
 
@@ -43,8 +43,9 @@ init flags =
             Scorecard.decode flags
     in
     ( { initialModel
-        | scorecard = saved.scorecard
-        , currentEnd = CurrentEnd.fromPositions arrowsPerEnd saved.currentEnd
+        | round = saved.round
+        , scorecard = saved.scorecard
+        , currentEnd = CurrentEnd.fromPositions saved.round arrowsPerEnd saved.currentEnd
       }
     , getViewport
     )
@@ -59,6 +60,7 @@ type Msg
     | WindowResize Int Int
     | ViewportResult Dom.Viewport
     | CurrentEndMsg CurrentEnd.Msg
+    | ChoseRound Round
     | FinishedEnd
     | OpenedEnd Int
     | CancelledEdit
@@ -69,6 +71,7 @@ type Msg
 
 type alias Model =
     { viewport : Maybe Dom.Viewport
+    , round : Round
     , currentEnd : CurrentEnd.Model
     , scorecard : Scorecard
     , confirmingNewRound : Bool
@@ -89,6 +92,7 @@ initialModel : Model
 initialModel =
     Model
         Nothing
+        Target.defaultRound
         (CurrentEnd.init arrowsPerEnd)
         Dict.empty
         False
@@ -115,10 +119,23 @@ update msg model =
         CurrentEndMsg currentEndMsg ->
             let
                 ( currentEnd, cmd ) =
-                    CurrentEnd.update currentEndMsg model.currentEnd
+                    CurrentEnd.update model.round currentEndMsg model.currentEnd
             in
             save (model.currentEnd /= currentEnd && not (CurrentEnd.isDragging currentEnd))
                 ( { model | currentEnd = currentEnd }, Cmd.map CurrentEndMsg cmd )
+
+        ChoseRound round ->
+            if Dict.isEmpty model.scorecard then
+                save True
+                    ( { model
+                        | round = round
+                        , currentEnd = CurrentEnd.fromPositions round arrowsPerEnd (CurrentEnd.positions model.currentEnd)
+                      }
+                    , Cmd.none
+                    )
+
+            else
+                ( model, Cmd.none )
 
         FinishedEnd ->
             case ( CurrentEnd.finished model.currentEnd, model.editing ) of
@@ -148,7 +165,7 @@ update msg model =
             case ( Dict.get endNumber model.scorecard |> Maybe.andThen Scorecard.positions, model.editing ) of
                 ( Just positions, Nothing ) ->
                     ( { model
-                        | currentEnd = CurrentEnd.fromPositions (List.length positions) positions
+                        | currentEnd = CurrentEnd.fromPositions model.round (List.length positions) positions
                         , editing = Just { endNumber = endNumber, resume = model.currentEnd }
                         , confirmingNewRound = False
                       }
@@ -173,7 +190,7 @@ update msg model =
             ( { model | confirmingNewRound = False }, Cmd.none )
 
         ConfirmedNewRound ->
-            save True ( { initialModel | viewport = model.viewport }, Cmd.none )
+            save True ( { initialModel | viewport = model.viewport, round = model.round }, Cmd.none )
 
         NoOp ->
             ( model, Cmd.none )
@@ -209,7 +226,8 @@ save needed ( model, cmd ) =
             [ cmd
             , Ports.saveScorecard <|
                 Scorecard.encode
-                    { scorecard = model.scorecard
+                    { round = model.round
+                    , scorecard = model.scorecard
                     , currentEnd = CurrentEnd.positions currentEnd
                     }
             ]
@@ -236,10 +254,11 @@ view : Model -> Html Msg
 view model =
     Element.layout []
         (Element.column []
-            [ tenRingTargetElement model (CurrentEnd.overlay model.currentEnd)
+            [ Target.targetElement model (CurrentEnd.overlay model.currentEnd)
                 |> Element.map CurrentEndMsg
             , CurrentEnd.summary (currentEndTitle model) model.currentEnd
             , currentEndControls model
+            , roundControls model
             , Element.el [ Element.spacing 12 ] <| text "Scorecard"
             , targetScorecard model
             , newRoundControls model
@@ -272,6 +291,42 @@ currentEndControls model =
             Element.none
 
 
+{-| The target and the line rule can be changed until the first end is saved, so
+that every end of a round is scored the same way.
+-}
+roundControls : Model -> Element Msg
+roundControls { round, scorecard } =
+    if Dict.isEmpty scorecard then
+        Element.column [ Element.spacing 6 ]
+            [ Element.row [ Element.spacing 12 ]
+                [ text "Target"
+                , choice (round.face == TenRing) (ChoseRound { round | face = TenRing }) "Ten Ring"
+                , choice (round.face == Field) (ChoseRound { round | face = Field }) "Field"
+                ]
+            , Element.row [ Element.spacing 12 ]
+                [ text "X line"
+                , choice (not round.innerX) (ChoseRound { round | innerX = False }) "Scores Up"
+                , choice round.innerX (ChoseRound { round | innerX = True }) "Scores Down"
+                ]
+            ]
+
+    else
+        text <|
+            (case round.face of
+                TenRing ->
+                    "Ten ring target"
+
+                Field ->
+                    "Field target"
+            )
+                ++ (if round.innerX then
+                        ", X line scores down"
+
+                    else
+                        ", X line scores up"
+                   )
+
+
 newRoundControls : Model -> Element Msg
 newRoundControls model =
     if Dict.isEmpty model.scorecard || model.editing /= Nothing then
@@ -291,12 +346,47 @@ newRoundControls model =
 button : Msg -> String -> Element Msg
 button msg label =
     Input.button
-        [ Background.color <| rgba255 180 212 212 0.7
+        [ Background.color normalColor
         , Element.padding 12
         ]
         { onPress = Just msg
         , label = text label
         }
+
+
+{-| One of a few buttons of which one is chosen.
+-}
+choice : Bool -> Msg -> String -> Element Msg
+choice chosen msg label =
+    Input.button
+        [ Background.color <|
+            if chosen then
+                highlightColor
+
+            else
+                normalColor
+        , Element.padding 12
+        , Element.htmlAttribute <|
+            HtmlAttr.attribute "aria-pressed" <|
+                if chosen then
+                    "true"
+
+                else
+                    "false"
+        ]
+        { onPress = Just msg
+        , label = text label
+        }
+
+
+normalColor : Element.Color
+normalColor =
+    rgba255 180 212 212 0.7
+
+
+highlightColor : Element.Color
+highlightColor =
+    rgba255 255 229 82 0.7
 
 
 targetScorecard : Model -> Element Msg
@@ -327,10 +417,10 @@ renderScoringEnd editing ( endNumber, end ) =
         attributes =
             [ Background.color <|
                 if isOpen then
-                    rgba255 255 229 82 0.7
+                    highlightColor
 
                 else
-                    rgba255 180 212 212 0.7
+                    normalColor
             , Element.paddingXY 8 10
             ]
     in
