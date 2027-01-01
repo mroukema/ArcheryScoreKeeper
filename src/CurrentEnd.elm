@@ -1,7 +1,7 @@
 module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, subscriptions, summary, update)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
-ten ring target, and scoring them.
+target, and scoring them.
 -}
 
 import Arrow
@@ -13,7 +13,7 @@ import Json.Decode as Decode
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
 import Svg.Events
-import Target
+import Target exposing (Round)
 import Task
 import Types exposing (FloatPosition, Shot)
 
@@ -81,13 +81,13 @@ positions model =
 
 {-| An end with arrows already placed, ready for the next one if there is room.
 -}
-fromPositions : Int -> List FloatPosition -> Model
-fromPositions size placed =
+fromPositions : Round -> Int -> List FloatPosition -> Model
+fromPositions round size placed =
     let
         model =
             List.take size placed
                 |> List.indexedMap (\index pos -> ( index + 1, pos ))
-                |> List.foldl (\( index, pos ) -> setShot index pos) (init size)
+                |> List.foldl (\( index, pos ) -> setShot round index pos) (init size)
     in
     { model | selected = firstEmpty model }
 
@@ -123,11 +123,11 @@ type Msg
     | DroppedTouch
 
 
-update : Msg -> Model -> ( Model, Cmd Msg )
-update msg model =
+update : Round -> Msg -> Model -> ( Model, Cmd Msg )
+update round msg model =
     case msg of
         PressedTarget pos ->
-            ( model, locateTarget (PlacedShot pos) )
+            ( model, locateTarget round (PlacedShot pos) )
 
         PressedArrow index pos ->
             ( { model
@@ -145,7 +145,7 @@ update msg model =
                             | drag = Just { drag | moved = True }
                             , selected = Just drag.index
                           }
-                        , locateTarget (MovedShot drag pos)
+                        , locateTarget round (MovedShot drag pos)
                         )
 
                     else
@@ -173,7 +173,7 @@ update msg model =
                     ( model, Cmd.none )
 
         PlacedShot pos (Ok target) ->
-            ( placeShot pos target model, Cmd.none )
+            ( placeShot round pos target model, Cmd.none )
 
         PlacedShot _ (Err _) ->
             ( model, Cmd.none )
@@ -181,12 +181,12 @@ update msg model =
         MovedShot drag pos (Ok target) ->
             let
                 from =
-                    toTarget target drag.start
+                    toTarget round target drag.start
 
                 to =
-                    toTarget target pos
+                    toTarget round target pos
             in
-            ( setShot drag.index
+            ( setShot round drag.index
                 { x = drag.origin.x + to.x - from.x
                 , y = drag.origin.y + to.y - from.y
                 }
@@ -198,21 +198,21 @@ update msg model =
             ( model, Cmd.none )
 
         TouchStarted pos ->
-            ( model, locateTarget (GrabbedNearest pos) )
+            ( model, locateTarget round (GrabbedNearest pos) )
 
         TouchMoved pos ->
-            ( model, locateTarget (\_ -> Dragged pos) )
+            ( model, locateTarget round (\_ -> Dragged pos) )
 
         TouchEnded ->
-            ( model, locateTarget LiftedTouch )
+            ( model, locateTarget round LiftedTouch )
 
         TouchCancelled ->
-            ( model, locateTarget (\_ -> DroppedTouch) )
+            ( model, locateTarget round (\_ -> DroppedTouch) )
 
         GrabbedNearest pos (Ok target) ->
             ( { model
                 | drag =
-                    nearestArrow (toTarget target pos) model
+                    nearestArrow (toTarget round target pos) model
                         |> Maybe.andThen (\index -> startDrag touchThreshold index pos model)
               }
             , Cmd.none
@@ -224,7 +224,7 @@ update msg model =
         LiftedTouch result ->
             case model.drag of
                 Just drag ->
-                    ( liftTouch drag result { model | drag = Nothing }, Cmd.none )
+                    ( liftTouch round drag result { model | drag = Nothing }, Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -276,15 +276,15 @@ startDrag threshold index pos model =
 {-| A tap near an arrow places the next one if there are any left, since arrows
 often land close together. Once the end is full it selects or deselects.
 -}
-liftTouch : Drag -> Result Dom.Error Dom.Element -> Model -> Model
-liftTouch drag result model =
+liftTouch : Round -> Drag -> Result Dom.Error Dom.Element -> Model -> Model
+liftTouch round drag result model =
     if drag.moved then
         { model | selected = firstEmpty model }
 
     else
         case ( firstEmpty model, result ) of
             ( Just _, Ok target ) ->
-                placeShot drag.start target model
+                placeShot round drag.start target model
 
             ( Just _, Err _ ) ->
                 model
@@ -308,25 +308,25 @@ nearestArrow pos model =
         |> Maybe.map Tuple.first
 
 
-locateTarget : (Result Dom.Error Dom.Element -> Msg) -> Cmd Msg
-locateTarget toMsg =
-    Task.attempt toMsg (Dom.getElement Target.tenRingTargetId)
+locateTarget : Round -> (Result Dom.Error Dom.Element -> Msg) -> Cmd Msg
+locateTarget round toMsg =
+    Task.attempt toMsg (Dom.getElement (Target.elementId round.face))
 
 
-toTarget : Dom.Element -> FloatPosition -> FloatPosition
-toTarget { element } pos =
-    Target.pageToTargetCoordinates element Target.tenRingTarget.viewBox pos
+toTarget : Round -> Dom.Element -> FloatPosition -> FloatPosition
+toTarget round { element } pos =
+    Target.pageToTargetCoordinates element (Target.viewBox round.face) pos
 
 
 {-| Put the selected arrow here, then move on to the next empty one.
 -}
-placeShot : FloatPosition -> Dom.Element -> Model -> Model
-placeShot pos target model =
+placeShot : Round -> FloatPosition -> Dom.Element -> Model -> Model
+placeShot round pos target model =
     case model.selected of
         Just index ->
             let
                 placed =
-                    setShot index (toTarget target pos) model
+                    setShot round index (toTarget round target pos) model
             in
             case firstEmpty placed of
                 Just empty ->
@@ -341,12 +341,12 @@ placeShot pos target model =
 
 {-| The position is in target units.
 -}
-setShot : Int -> FloatPosition -> Model -> Model
-setShot index pos model =
+setShot : Round -> Int -> FloatPosition -> Model -> Model
+setShot round index pos model =
     let
         shot =
             Arrow.defaultArrow pos
-                |> Target.scorePos Target.defaultScoringOptions Target.tenRingTarget.spec
+                |> Target.scoreArrow round
     in
     { model | shots = Dict.insert index shot model.shots }
 

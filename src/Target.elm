@@ -1,8 +1,8 @@
-module Target exposing (Target, defaultScoringOptions, distance, fieldTarget, fieldTargetElement, pageToTargetCoordinates, scorePos, tenRingTarget, tenRingTargetElement, tenRingTargetId, viewBoxToAttributeString)
+module Target exposing (Face(..), Round, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, viewBox)
 
 import String exposing (fromFloat, fromInt)
 import Svg exposing (svg, Attribute, Svg)
-import Svg.Attributes exposing (x, y, width, height, viewBox, cx, cy, r, fill, stroke, strokeWidth, d, id, version)
+import Svg.Attributes exposing (cx, cy, r, fill, stroke, strokeWidth, d, id)
 import Svg.Attributes as SvgAttr
 import Types exposing (..)
 import Element exposing (Element, px) 
@@ -12,25 +12,51 @@ import Browser.Dom as Dom
 --Model
 
 
+type Face
+    = TenRing
+    | Field
+
+
+{-| What a round is shot on. With `innerX` an arrow touching the X line scores
+down, so only arrows completely inside it are an X. Otherwise it scores up.
+-}
+type alias Round =
+    { face : Face
+    , innerX : Bool
+    }
+
+
+defaultRound : Round
+defaultRound =
+    { face = TenRing
+    , innerX = True
+    }
+
+
+scoreArrow : Round -> ArrowSpec -> Shot
+scoreArrow round =
+    scorePos { defaultScoringOptions | innerXs = round.innerX } (targetFor round.face).spec
+
+
 viewBoxToAttributeString : ViewBox -> String
-viewBoxToAttributeString viewBox =
+viewBoxToAttributeString box =
     ""
-        ++ fromFloat viewBox.left
+        ++ fromFloat box.left
         ++ " "
-        ++ fromFloat viewBox.top
+        ++ fromFloat box.top
         ++ " "
-        ++ fromFloat viewBox.width
+        ++ fromFloat box.width
         ++ " "
-        ++ fromFloat viewBox.height
+        ++ fromFloat box.height
 
 
 {-| Convert a position on the page to target units, given where the target
 element is on the page.
 -}
 pageToTargetCoordinates : { a | x : Float, y : Float, width : Float, height : Float } -> ViewBox -> FloatPosition -> FloatPosition
-pageToTargetCoordinates element viewBox pos =
-    { x = (pos.x - element.x) * (viewBox.width / element.width) + viewBox.left
-    , y = (pos.y - element.y) * (viewBox.height / element.height) + viewBox.top
+pageToTargetCoordinates element box pos =
+    { x = (pos.x - element.x) * (box.width / element.width) + box.left
+    , y = (pos.y - element.y) * (box.height / element.height) + box.top
     }
 
 
@@ -145,7 +171,8 @@ distance posA posB =
 
 
 type alias Target msg =
-    { view : Svg msg
+    { id : String
+    , view : Svg msg
     , spec : TargetSpec
     , viewBox : ViewBox
     }
@@ -186,7 +213,7 @@ fieldTargetSpec =
     , TargetRingSpec 23.5 0.1 "black" "white" (Score "3" 3)
     , TargetRingSpec 15.5 0.1 "black" "white" (Score "4" 4)
     , TargetRingSpec 7.5 0.1 "#FFE552" "none" (Score "5" 5)
-    , TargetRingSpec 3.5 0.1 "none" "black" (Score "5" 5)
+    , TargetRingSpec 3.5 0.1 "none" "black" (Score "X" 5)
     ]
 
 -- View
@@ -223,36 +250,47 @@ centerCrossHair =
 
 fieldTarget : Target msg
 fieldTarget =
-    { view = targetGenerator fieldTargetSpec
+    { id = "FieldTarget"
+    , view = targetGenerator fieldTargetSpec
     , spec = fieldTargetSpec
     , viewBox = ViewBox -40 -40 80 80
     }
 
 tenRingTarget : Target msg
 tenRingTarget =
-    { view = targetGenerator tenRingSpec
+    { id = "TenRingTarget"
+    , view = targetGenerator tenRingSpec
     , spec = tenRingSpec
     , viewBox = ViewBox -45 -45 90 90
     }
 
-fieldTargetElement : { a | viewport : Maybe Dom.Viewport } -> List (Svg msg) -> Element msg
-fieldTargetElement model overlay =
-    targetElement model "FieldTarget" fieldTarget overlay
+
+targetFor : Face -> Target msg
+targetFor face =
+    case face of
+        TenRing ->
+            tenRingTarget
+
+        Field ->
+            fieldTarget
 
 
-tenRingTargetId : String
-tenRingTargetId =
-    "TenRingTarget"
+elementId : Face -> String
+elementId face =
+    (targetFor face).id
 
 
-tenRingTargetElement : { a | viewport : Maybe Dom.Viewport } -> List (Svg msg) -> Element msg
-tenRingTargetElement model overlay =
-    targetElement model tenRingTargetId tenRingTarget overlay
+viewBox : Face -> ViewBox
+viewBox face =
+    (targetFor face).viewBox
 
 
-targetElement : { a | viewport : Maybe Dom.Viewport } -> String -> Target msg -> List (Svg msg) -> Element msg
-targetElement { viewport } elementId target overlay =
+targetElement : { a | viewport : Maybe Dom.Viewport, round : Round } -> List (Svg msg) -> Element msg
+targetElement { viewport, round } overlay =
     let
+        target =
+            targetFor round.face
+
         size =
             case viewport of
                 Just value ->
@@ -266,7 +304,7 @@ targetElement { viewport } elementId target overlay =
         , SvgAttr.width "100%"
         , SvgAttr.height "100%"
         , SvgAttr.viewBox <| viewBoxToAttributeString target.viewBox
-        , SvgAttr.id elementId
+        , SvgAttr.id target.id
         , SvgAttr.style "touch-action: manipulation"
         ]
         (target.view :: overlay)
