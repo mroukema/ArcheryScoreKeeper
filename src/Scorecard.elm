@@ -1,4 +1,4 @@
-module Scorecard exposing (End, Entry, Legacy, Scorecard, addEnd, arrowCount, arrowsDecoder, decoder, encode, encodePosition, endFromShots, endTotal, faceDecoder, faceName, legacyDecoder, positionDecoder, positions, total, xCount)
+module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, decoder, encode, encodePositions, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, positions, positionsDecoder, rulesDecoder, total, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
@@ -6,7 +6,7 @@ module Scorecard exposing (End, Entry, Legacy, Scorecard, addEnd, arrowCount, ar
 import Dict exposing (Dict)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import Target exposing (Face(..), Round)
+import Target exposing (Face(..), Rules)
 import Types exposing (FloatPosition, Score, Shot)
 
 
@@ -20,8 +20,12 @@ type alias Scorecard =
     Dict Int End
 
 
+{-| Every end has its own rules, since a free shoot can mix targets.
+-}
 type alias End =
-    List Entry
+    { rules : Rules
+    , entries : List Entry
+    }
 
 
 {-| Ends saved by the first version of the app have no positions.
@@ -32,9 +36,9 @@ type alias Entry =
     }
 
 
-endFromShots : List Shot -> End
-endFromShots shots =
-    List.map (\shot -> Entry shot.score (Just shot.arrow.pos)) shots
+endFromShots : Rules -> List Shot -> End
+endFromShots rules shots =
+    End rules (List.map (\shot -> Entry shot.score (Just shot.arrow.pos)) shots)
 
 
 addEnd : End -> Scorecard -> Scorecard
@@ -42,9 +46,14 @@ addEnd end scorecard =
     Dict.insert (Dict.size scorecard + 1) end scorecard
 
 
+fromEnds : List End -> Scorecard
+fromEnds =
+    List.foldl addEnd Dict.empty
+
+
 endTotal : End -> Int
 endTotal end =
-    List.sum (List.map (.score >> .value) end)
+    List.sum (List.map (.score >> .value) end.entries)
 
 
 total : Scorecard -> Int
@@ -56,21 +65,21 @@ total scorecard =
 -}
 xCount : Scorecard -> Int
 xCount scorecard =
-    List.concat (Dict.values scorecard)
+    List.concatMap .entries (Dict.values scorecard)
         |> List.filter (\entry -> entry.score.label == "X")
         |> List.length
 
 
 arrowCount : Scorecard -> Int
 arrowCount scorecard =
-    List.sum (List.map List.length (Dict.values scorecard))
+    List.sum (List.map (.entries >> List.length) (Dict.values scorecard))
 
 
 {-| Where every arrow landed, or Nothing if that is not known for all of them.
 -}
 positions : End -> Maybe (List FloatPosition)
 positions end =
-    List.foldr (\entry rest -> Maybe.map2 (::) entry.pos rest) (Just []) end
+    List.foldr (\entry rest -> Maybe.map2 (::) entry.pos rest) (Just []) end.entries
 
 
 
@@ -79,11 +88,24 @@ positions end =
 
 encode : Scorecard -> Encode.Value
 encode scorecard =
-    Encode.list (Encode.list encodeEntry) (Dict.values scorecard)
+    Encode.list encodeEnd (Dict.values scorecard)
 
 
-faceName : Face -> String
-faceName face =
+encodeEnd : End -> Encode.Value
+encodeEnd end =
+    Encode.object
+        (encodeRules end.rules ++ [ ( "shots", Encode.list encodeEntry end.entries ) ])
+
+
+encodeRules : Rules -> List ( String, Encode.Value )
+encodeRules rules =
+    [ ( "target", Encode.string (faceId rules.face) )
+    , ( "innerX", Encode.bool rules.innerX )
+    ]
+
+
+faceId : Face -> String
+faceId face =
     case face of
         TenRing ->
             "tenRing"
@@ -102,6 +124,11 @@ encodeEntry { score, pos } =
         )
 
 
+encodePositions : List FloatPosition -> Encode.Value
+encodePositions =
+    Encode.list (encodePosition >> Encode.object)
+
+
 encodePosition : FloatPosition -> List ( String, Encode.Value )
 encodePosition pos =
     [ ( "x", Encode.float pos.x )
@@ -109,77 +136,40 @@ encodePosition pos =
     ]
 
 
-{-| What earlier versions of the app stored: a single round. `currentEnd` is the
-arrows placed so far.
--}
-type alias Legacy =
-    { round : Round
-    , scorecard : Scorecard
-    , currentEnd : List FloatPosition
-    }
+decoder : Decoder Scorecard
+decoder =
+    Decode.map fromEnds (Decode.list endDecoder)
 
 
-{-| The first version of the app stored only the list of ends. Before the field
-target was added there was no round.
--}
-legacyDecoder : Decoder Legacy
-legacyDecoder =
-    Decode.oneOf
-        [ Decode.map3 Legacy
-            legacyRoundDecoder
-            (Decode.field "ends" decoder)
-            (Decode.field "currentEnd" (Decode.list positionDecoder))
-        , Decode.map (\scorecard -> Legacy Target.defaultRound scorecard []) decoder
-        ]
+endDecoder : Decoder End
+endDecoder =
+    Decode.map2 End rulesDecoder (Decode.field "shots" entriesDecoder)
 
 
-legacyRoundDecoder : Decoder Round
-legacyRoundDecoder =
-    Decode.map3 Round
-        (Decode.map (Maybe.withDefault Target.defaultRound.face)
-            (Decode.maybe (Decode.field "target" faceDecoder))
-        )
-        (Decode.map (Maybe.withDefault Target.defaultRound.innerX)
-            (Decode.maybe (Decode.field "innerX" Decode.bool))
-        )
-        (Decode.map (Maybe.withDefault Target.defaultRound.arrows)
-            (Decode.maybe (Decode.field "arrows" arrowsDecoder))
-        )
-
-
-arrowsDecoder : Decoder Int
-arrowsDecoder =
-    Decode.int
-        |> Decode.andThen
-            (\arrows ->
-                if List.member arrows Target.arrowChoices then
-                    Decode.succeed arrows
-
-                else
-                    Decode.fail ("Unexpected number of arrows " ++ String.fromInt arrows)
-            )
+rulesDecoder : Decoder Rules
+rulesDecoder =
+    Decode.map2 Rules
+        (Decode.field "target" faceDecoder)
+        (Decode.field "innerX" Decode.bool)
 
 
 faceDecoder : Decoder Face
 faceDecoder =
     Decode.string
         |> Decode.andThen
-            (\name ->
-                if name == faceName Field then
-                    Decode.succeed Field
+            (\id ->
+                case List.filter (\face -> faceId face == id) Target.faces of
+                    face :: _ ->
+                        Decode.succeed face
 
-                else if name == faceName TenRing then
-                    Decode.succeed TenRing
-
-                else
-                    Decode.fail ("Unknown target " ++ name)
+                    [] ->
+                        Decode.fail ("Unknown target " ++ id)
             )
 
 
-decoder : Decoder Scorecard
-decoder =
-    Decode.list (Decode.list entryDecoder)
-        |> Decode.map (List.foldl addEnd Dict.empty)
+entriesDecoder : Decoder (List Entry)
+entriesDecoder =
+    Decode.list entryDecoder
 
 
 entryDecoder : Decoder Entry
@@ -190,6 +180,11 @@ entryDecoder =
             (Decode.field "value" Decode.int)
         )
         (Decode.maybe positionDecoder)
+
+
+positionsDecoder : Decoder (List FloatPosition)
+positionsDecoder =
+    Decode.list positionDecoder
 
 
 positionDecoder : Decoder FloatPosition

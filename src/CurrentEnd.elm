@@ -1,4 +1,4 @@
-module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, scores, subscriptions, update)
+module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, removeArrow, rescore, scores, subscriptions, update)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
@@ -13,7 +13,7 @@ import Process
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
 import Svg.Events
-import Target exposing (Round)
+import Target exposing (Rules)
 import Task
 import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
 
@@ -22,9 +22,11 @@ import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
 -- Model
 
 
+{-| `limit` is how many arrows the end must have. Without it, it can be any number.
+-}
 type alias Model =
     { shots : Dict Int Shot
-    , size : Int
+    , limit : Maybe Int
     , selected : Maybe Int
     , drag : Maybe Drag
     , press : Maybe Press
@@ -75,10 +77,10 @@ type alias Drag =
     }
 
 
-init : Int -> Model
-init size =
+init : Maybe Int -> Model
+init limit =
     { shots = Dict.empty
-    , size = size
+    , limit = limit
     , selected = Just 1
     , drag = Nothing
     , press = Nothing
@@ -89,21 +91,21 @@ init size =
 
 firstEmpty : Model -> Maybe Int
 firstEmpty model =
-    List.range 1 model.size
+    List.range 1 (Maybe.withDefault (Dict.size model.shots + 1) model.limit)
         |> List.filter (\index -> not (Dict.member index model.shots))
         |> List.head
 
 
-{-| The shots in shooting order, once every arrow has been placed.
+{-| The shots in shooting order, once every arrow has been placed. Without a
+limit one arrow is enough.
 -}
 finished : Model -> Maybe (List Shot)
 finished model =
-    case firstEmpty model of
-        Just _ ->
-            Nothing
+    if Dict.size model.shots >= Maybe.withDefault 1 model.limit then
+        Just (Dict.values model.shots)
 
-        Nothing ->
-            Just (Dict.values model.shots)
+    else
+        Nothing
 
 
 {-| Where the arrows placed so far are on the target.
@@ -115,15 +117,51 @@ positions model =
 
 {-| An end with arrows already placed, ready for the next one if there is room.
 -}
-fromPositions : Round -> Int -> List FloatPosition -> Model
-fromPositions round size placed =
+fromPositions : Rules -> Maybe Int -> List FloatPosition -> Model
+fromPositions rules limit placed =
     let
         model =
-            List.take size placed
+            List.take (Maybe.withDefault (List.length placed) limit) placed
                 |> List.indexedMap (\index pos -> ( index + 1, pos ))
-                |> List.foldl (\( index, pos ) -> setShot round index pos) (init size)
+                |> List.foldl (\( index, pos ) -> setShot rules index pos) (init limit)
     in
     { model | selected = firstEmpty model }
+
+
+{-| The same arrows, scored by other rules.
+-}
+rescore : Rules -> Model -> Model
+rescore rules model =
+    fromPositions rules model.limit (positions model)
+
+
+{-| Take away the selected arrow, or the last one if the selected one is still
+to be placed.
+-}
+removeArrow : Rules -> Model -> Model
+removeArrow rules model =
+    let
+        last =
+            List.maximum (Dict.keys model.shots)
+
+        index =
+            case model.selected of
+                Just selected ->
+                    if Dict.member selected model.shots then
+                        Just selected
+
+                    else
+                        last
+
+                Nothing ->
+                    last
+    in
+    case index of
+        Just placed ->
+            rescore rules { model | shots = Dict.remove placed model.shots }
+
+        Nothing ->
+            model
 
 
 isDragging : Model -> Bool
@@ -163,11 +201,11 @@ type Msg
     | IgnoredMenu
 
 
-update : Round -> Msg -> Model -> ( Model, Cmd Msg )
-update round msg model =
+update : Rules -> Msg -> Model -> ( Model, Cmd Msg )
+update rules msg model =
     case msg of
         PressedTarget pos ->
-            ( model, locateTarget round (PlacedShot pos) )
+            ( model, locateTarget rules (PlacedShot pos) )
 
         PressedArrow index pos ->
             ( { model
@@ -185,7 +223,7 @@ update round msg model =
                             | drag = Just { drag | moved = True }
                             , selected = Just drag.index
                           }
-                        , locateTarget round (MovedShot drag pos)
+                        , locateTarget rules (MovedShot drag pos)
                         )
 
                     else
@@ -213,7 +251,7 @@ update round msg model =
                     ( model, Cmd.none )
 
         PlacedShot pos (Ok target) ->
-            ( placeShot round pos target model, Cmd.none )
+            ( placeShot rules pos target model, Cmd.none )
 
         PlacedShot _ (Err _) ->
             ( model, Cmd.none )
@@ -221,22 +259,23 @@ update round msg model =
         MovedShot drag pos (Ok target) ->
             let
                 from =
-                    toTarget round target drag.start
+                    toTarget rules target drag.start
 
                 to =
-                    toTarget round target pos
+                    toTarget rules target pos
 
                 point =
                     { x = drag.origin.x + to.x - from.x
                     , y = drag.origin.y + to.y - from.y
                     }
             in
-            ( setShot round drag.index
+            ( setShot rules
+                drag.index
                 point
                 { model
                     | lens =
                         if drag.byTouch && model.drag /= Nothing then
-                            lensAt round target pos point
+                            lensAt rules target pos point
 
                         else
                             Nothing
@@ -248,21 +287,21 @@ update round msg model =
             ( model, Cmd.none )
 
         TouchStarted pos ->
-            ( model, locateTarget round (GrabbedNearest pos) )
+            ( model, locateTarget rules (GrabbedNearest pos) )
 
         TouchMoved pos ->
-            ( model, locateTarget round (FollowedTouch pos) )
+            ( model, locateTarget rules (FollowedTouch pos) )
 
         TouchEnded prevented ->
-            ( model, locateTarget round (LiftedTouch prevented) )
+            ( model, locateTarget rules (LiftedTouch prevented) )
 
         TouchCancelled ->
-            ( model, locateTarget round (\_ -> DroppedTouch) )
+            ( model, locateTarget rules (\_ -> DroppedTouch) )
 
         GrabbedNearest pos (Ok target) ->
             ( { model
                 | drag =
-                    nearestArrow (toTarget round target pos) model
+                    nearestArrow (toTarget rules target pos) model
                         |> Maybe.andThen (\index -> startDrag True index pos model)
                 , press = Nothing
                 , touchId = model.touchId + 1
@@ -287,16 +326,16 @@ update round msg model =
             in
             case ( model.press, model.drag ) of
                 ( Just press, _ ) ->
-                    ( liftPress round prevented press result lifted, Cmd.none )
+                    ( liftPress rules prevented press result lifted, Cmd.none )
 
                 ( Nothing, Just drag ) ->
-                    ( liftTouch round drag result lifted, Cmd.none )
+                    ( liftTouch rules drag result lifted, Cmd.none )
 
                 ( Nothing, Nothing ) ->
                     ( model, Cmd.none )
 
         TouchedTarget pos ->
-            ( model, locateTarget round (\_ -> StartedPress pos) )
+            ( model, locateTarget rules (\_ -> StartedPress pos) )
 
         StartedPress pos ->
             ( { model
@@ -311,7 +350,7 @@ update round msg model =
             case ( model.press, result ) of
                 ( Just press, Ok target ) ->
                     if press.aiming then
-                        ( aim round target { press | pos = pos } model, Cmd.none )
+                        ( aim rules target { press | pos = pos } model, Cmd.none )
 
                     else if Target.distance press.start pos > touchThreshold then
                         ( { model | press = Nothing }, Cmd.none )
@@ -323,14 +362,14 @@ update round msg model =
                     ( model, Cmd.none )
 
                 ( Nothing, _ ) ->
-                    update round (Dragged pos) model
+                    update rules (Dragged pos) model
 
         WaitedForHold touchId ->
-            ( model, locateTarget round (HeldTouch touchId) )
+            ( model, locateTarget rules (HeldTouch touchId) )
 
         HeldTouch touchId (Ok target) ->
             if touchId == model.touchId then
-                ( holdTouch round target model, Cmd.none )
+                ( holdTouch rules target model, Cmd.none )
 
             else
                 ( model, Cmd.none )
@@ -396,63 +435,63 @@ waitForHold time touchId =
 {-| Holding aims the next arrow, also close to one that is already there. Once
 the end is full it is that arrow that can be moved.
 -}
-holdTouch : Round -> Dom.Element -> Model -> Model
-holdTouch round target model =
+holdTouch : Rules -> Dom.Element -> Model -> Model
+holdTouch rules target model =
     case ( model.press, model.drag ) of
         ( Just press, _ ) ->
             if model.selected == Nothing then
                 model
 
             else
-                aim round target { press | aiming = True } model
+                aim rules target { press | aiming = True } model
 
         ( Nothing, Just drag ) ->
             if drag.moved || not drag.byTouch then
                 model
 
             else if firstEmpty model /= Nothing then
-                aim round
+                aim rules
                     target
                     { start = drag.start, pos = drag.start, aiming = True, native = False }
                     { model | drag = Nothing }
 
             else
-                { model | lens = lensAt round target drag.start drag.origin }
+                { model | lens = lensAt rules target drag.start drag.origin }
 
         ( Nothing, Nothing ) ->
             model
 
 
-aim : Round -> Dom.Element -> Press -> Model -> Model
-aim round target press model =
+aim : Rules -> Dom.Element -> Press -> Model -> Model
+aim rules target press model =
     { model
         | press = Just press
-        , lens = lensAt round target press.pos (toTarget round target press.pos)
+        , lens = lensAt rules target press.pos (toTarget rules target press.pos)
     }
 
 
 {-| The finger is in page coordinates, the point to magnify is on the target.
 There is nothing to magnify off the edge of the target.
 -}
-lensAt : Round -> Dom.Element -> FloatPosition -> FloatPosition -> Maybe Lens
-lensAt round target finger point =
-    if onTarget round point then
+lensAt : Rules -> Dom.Element -> FloatPosition -> FloatPosition -> Maybe Lens
+lensAt rules target finger point =
+    if onTarget rules point then
         Just
-            { finger = toTarget round target finger
+            { finger = toTarget rules target finger
             , point = point
-            , top = (toTarget round target { x = 0, y = max target.element.y target.viewport.y }).y
-            , pixel = (Target.viewBox round.face).width / target.element.width
+            , top = (toTarget rules target { x = 0, y = max target.element.y target.viewport.y }).y
+            , pixel = (Target.viewBox rules.face).width / target.element.width
             }
 
     else
         Nothing
 
 
-onTarget : Round -> FloatPosition -> Bool
-onTarget round pos =
+onTarget : Rules -> FloatPosition -> Bool
+onTarget rules pos =
     let
         box =
-            Target.viewBox round.face
+            Target.viewBox rules.face
     in
     (pos.x >= box.left)
         && (pos.x <= box.left + box.width)
@@ -463,12 +502,12 @@ onTarget round pos =
 {-| Lifting off the edge of the target places nothing. If the browser was not
 stopped from following up with mouse events, those place the arrow.
 -}
-liftPress : Round -> Bool -> Press -> Result Dom.Error Dom.Element -> Model -> Model
-liftPress round prevented press result model =
+liftPress : Rules -> Bool -> Press -> Result Dom.Error Dom.Element -> Model -> Model
+liftPress rules prevented press result model =
     case result of
         Ok target ->
-            if press.aiming && (prevented || not press.native) && onTarget round (toTarget round target press.pos) then
-                placeShot round press.pos target model
+            if press.aiming && (prevented || not press.native) && onTarget rules (toTarget rules target press.pos) then
+                placeShot rules press.pos target model
 
             else
                 model
@@ -501,15 +540,15 @@ startDrag byTouch index pos model =
 {-| A tap near an arrow places the next one if there are any left, since arrows
 often land close together. Once the end is full it selects or deselects.
 -}
-liftTouch : Round -> Drag -> Result Dom.Error Dom.Element -> Model -> Model
-liftTouch round drag result model =
+liftTouch : Rules -> Drag -> Result Dom.Error Dom.Element -> Model -> Model
+liftTouch rules drag result model =
     if drag.moved then
         { model | selected = firstEmpty model }
 
     else
         case ( firstEmpty model, result ) of
             ( Just _, Ok target ) ->
-                placeShot round drag.start target model
+                placeShot rules drag.start target model
 
             ( Just _, Err _ ) ->
                 model
@@ -533,25 +572,25 @@ nearestArrow pos model =
         |> Maybe.map Tuple.first
 
 
-locateTarget : Round -> (Result Dom.Error Dom.Element -> Msg) -> Cmd Msg
-locateTarget round toMsg =
-    Task.attempt toMsg (Dom.getElement (Target.elementId round.face))
+locateTarget : Rules -> (Result Dom.Error Dom.Element -> Msg) -> Cmd Msg
+locateTarget rules toMsg =
+    Task.attempt toMsg (Dom.getElement (Target.elementId rules.face))
 
 
-toTarget : Round -> Dom.Element -> FloatPosition -> FloatPosition
-toTarget round { element } pos =
-    Target.pageToTargetCoordinates element (Target.viewBox round.face) pos
+toTarget : Rules -> Dom.Element -> FloatPosition -> FloatPosition
+toTarget rules { element } pos =
+    Target.pageToTargetCoordinates element (Target.viewBox rules.face) pos
 
 
 {-| Put the selected arrow here, then move on to the next empty one.
 -}
-placeShot : Round -> FloatPosition -> Dom.Element -> Model -> Model
-placeShot round pos target model =
+placeShot : Rules -> FloatPosition -> Dom.Element -> Model -> Model
+placeShot rules pos target model =
     case model.selected of
         Just index ->
             let
                 placed =
-                    setShot round index (toTarget round target pos) model
+                    setShot rules index (toTarget rules target pos) model
             in
             case firstEmpty placed of
                 Just empty ->
@@ -566,12 +605,12 @@ placeShot round pos target model =
 
 {-| The position is in target units.
 -}
-setShot : Round -> Int -> FloatPosition -> Model -> Model
-setShot round index pos model =
+setShot : Rules -> Int -> FloatPosition -> Model -> Model
+setShot rules index pos model =
     let
         shot =
             Arrow.defaultArrow pos
-                |> Target.scoreArrow round
+                |> Target.scoreArrow rules
     in
     { model | shots = Dict.insert index shot model.shots }
 
@@ -618,8 +657,8 @@ so an arrow being aimed is drawn last and only added to the end when it is
 placed.
 
 -}
-overlay : Round -> Model -> List (Svg Msg)
-overlay round model =
+overlay : Rules -> Model -> List (Svg Msg)
+overlay rules model =
     let
         aiming =
             Maybe.map .aiming model.press == Just True
@@ -635,7 +674,7 @@ overlay round model =
         shots =
             case ( aimed, model.selected ) of
                 ( Just point, Just index ) ->
-                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow round (Arrow.defaultArrow point))) model.shots
+                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow rules (Arrow.defaultArrow point))) model.shots
 
                 _ ->
                     model.shots
@@ -670,7 +709,7 @@ overlay round model =
             ++ List.map (arrowView False) others
             ++ List.map (arrowView True) selected
             ++ List.map (Arrow.arrow [ SvgAttr.pointerEvents "none" ] True) newArrow
-            ++ (Maybe.map (lensView round (List.map .arrow (Dict.values shots) ++ newArrow)) model.lens
+            ++ (Maybe.map (lensView rules (List.map .arrow (Dict.values shots) ++ newArrow)) model.lens
                     |> Maybe.map List.singleton
                     |> Maybe.withDefault []
                )
@@ -688,11 +727,11 @@ secondTouch =
 {-| The target and arrows again, magnified in a circle clear of the finger. That
 is above it, sliding round to the side where there is no room above.
 -}
-lensView : Round -> List ArrowSpec -> Lens -> Svg Msg
-lensView round arrows { finger, point, top, pixel } =
+lensView : Rules -> List ArrowSpec -> Lens -> Svg Msg
+lensView rules arrows { finger, point, top, pixel } =
     let
         box =
-            Target.viewBox round.face
+            Target.viewBox rules.face
 
         radius =
             60 * pixel
@@ -732,7 +771,7 @@ lensView round arrows { finger, point, top, pixel } =
         , circle [ SvgAttr.fill "white" ]
         , Svg.g [ SvgAttr.clipPath "url(#LensEdge)" ]
             [ Svg.g [ SvgAttr.transform (translate x y ++ " scale(3) " ++ translate -point.x -point.y) ]
-                (Target.view round.face :: List.map (Arrow.arrow [] False) arrows)
+                (Target.view rules.face :: List.map (Arrow.arrow [] False) arrows)
             ]
         , circle
             [ SvgAttr.fill "none"
@@ -796,8 +835,9 @@ onTouchStart =
 
 
 {-| The score of each arrow of the end, or Nothing for one still to be placed.
+Without a limit there is always room for one more.
 -}
 scores : Model -> List (Maybe Score)
 scores model =
-    List.range 1 model.size
+    List.range 1 (Maybe.withDefault (Dict.size model.shots + 1) model.limit)
         |> List.map (\index -> Maybe.map .score (Dict.get index model.shots))

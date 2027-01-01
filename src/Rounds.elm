@@ -1,14 +1,16 @@
-module Rounds exposing (Merged, Problem(..), Record, Rounds, decode, encode, fromLegacy, merge, new, newestFirst)
+module Rounds exposing (Counts, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, decode, empty, encode, fromLegacy, isComplete, merge, new, newestFirst)
 
-{-| All the rounds that were shot, and how they are stored in the browser and in
-exported files. Both have the same format.
+{-| Everything the app keeps: the rounds that were shot, and the prescribed
+rounds the user made. The browser's storage and exported files have the same
+format.
 -}
 
 import Dict exposing (Dict)
+import Format exposing (Format)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import Scorecard exposing (Scorecard)
-import Target exposing (Round)
+import Scorecard exposing (End, Scorecard)
+import Target exposing (Rules)
 import Time exposing (Posix)
 import Types exposing (FloatPosition)
 
@@ -17,66 +19,87 @@ import Types exposing (FloatPosition)
 -- Model
 
 
-{-| Rounds by id.
+{-| Both by id.
 -}
-type alias Rounds =
-    Dict String Record
+type alias Store =
+    { rounds : Dict String Record
+    , formats : Dict String CustomFormat
+    }
 
 
-{-| `currentEnd` is the arrows placed since the last saved end. Rounds from
-before the app kept the date have no `started`. `updated` tells which copy of a
-round is the latest when importing.
+empty : Store
+empty =
+    Store Dict.empty Dict.empty
+
+
+{-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
+app kept the date have no `started`. `updated` tells which copy of a round is
+the latest when importing.
 -}
 type alias Record =
     { id : String
     , started : Maybe Posix
     , updated : Posix
     , finished : Bool
-    , round : Round
+    , kind : Kind
     , scorecard : Scorecard
+    , rules : Rules
     , currentEnd : List FloatPosition
     }
 
 
-new : Posix -> Round -> Record
-new now round =
+{-| A free shoot has any number of ends, of any number of arrows, on any target.
+A prescribed round keeps its own copy of the format, so changing or deleting the
+format later does not affect it.
+-}
+type Kind
+    = Free
+    | Prescribed Format
+
+
+type alias CustomFormat =
+    { id : String
+    , updated : Posix
+    , format : Format
+    }
+
+
+{-| The rules are for the first end of a free shoot.
+-}
+new : Posix -> Rules -> Kind -> Record
+new now rules kind =
     { id = String.fromInt (Time.posixToMillis now)
     , started = Just now
     , updated = now
     , finished = False
-    , round = round
+    , kind = kind
     , scorecard = Dict.empty
+    , rules =
+        case kind of
+            Free ->
+                rules
+
+            Prescribed format ->
+                format.rules
     , currentEnd = []
     }
 
 
-{-| The round that an earlier version of the app stored, if anything was shot.
+{-| Whether all ends of a prescribed round are shot.
 -}
-fromLegacy : Posix -> String -> Maybe Record
-fromLegacy now json =
-    case Decode.decodeString Scorecard.legacyDecoder json of
-        Ok { round, scorecard, currentEnd } ->
-            if Dict.isEmpty scorecard && List.isEmpty currentEnd then
-                Nothing
+isComplete : Record -> Bool
+isComplete record =
+    case record.kind of
+        Free ->
+            False
 
-            else
-                Just
-                    { id = "earlier-" ++ String.fromInt (Time.posixToMillis now)
-                    , started = Nothing
-                    , updated = now
-                    , finished = False
-                    , round = round
-                    , scorecard = scorecard
-                    , currentEnd = currentEnd
-                    }
-
-        Err _ ->
-            Nothing
+        Prescribed format ->
+            Dict.size record.scorecard >= format.ends
 
 
-newestFirst : Rounds -> List Record
-newestFirst rounds =
-    Dict.values rounds
+newestFirst : Store -> List Record
+newestFirst store =
+    Dict.values store.rounds
         |> List.sortBy (\{ started } -> negate (Maybe.withDefault 0 (Maybe.map Time.posixToMillis started)))
 
 
@@ -85,43 +108,65 @@ newestFirst rounds =
 
 
 type alias Merged =
-    { rounds : Rounds
-    , added : Int
+    { store : Store
+    , rounds : Counts
+    , formats : Counts
+    }
+
+
+type alias Counts =
+    { added : Int
     , updated : Int
     , unchanged : Int
     }
 
 
-{-| Add rounds to the ones already here. Of a round that is in both, the one
-changed last is kept. Nothing is ever removed.
+{-| Add to what is already here. Of anything that is in both, the one changed
+last is kept. Nothing is ever removed.
 -}
-merge : Rounds -> Rounds -> Merged
+merge : Store -> Store -> Merged
 merge incoming existing =
     let
-        add id record merged =
-            case Dict.get id merged.rounds of
+        ( rounds, roundCounts ) =
+            mergeById incoming.rounds existing.rounds
+
+        ( formats, formatCounts ) =
+            mergeById incoming.formats existing.formats
+    in
+    Merged (Store rounds formats) roundCounts formatCounts
+
+
+mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
+mergeById incoming existing =
+    let
+        add id item ( merged, counts ) =
+            case Dict.get id merged of
                 Nothing ->
-                    { merged | rounds = Dict.insert id record merged.rounds, added = merged.added + 1 }
+                    ( Dict.insert id item merged, { counts | added = counts.added + 1 } )
 
                 Just current ->
-                    if Time.posixToMillis record.updated > Time.posixToMillis current.updated then
-                        { merged | rounds = Dict.insert id record merged.rounds, updated = merged.updated + 1 }
+                    if Time.posixToMillis item.updated > Time.posixToMillis current.updated then
+                        ( Dict.insert id item merged, { counts | updated = counts.updated + 1 } )
 
                     else
-                        { merged | unchanged = merged.unchanged + 1 }
+                        ( merged, { counts | unchanged = counts.unchanged + 1 } )
     in
-    Dict.foldl add (Merged existing 0 0 0) incoming
+    Dict.foldl add ( existing, Counts 0 0 0 ) incoming
 
 
 
 -- Saving
 
 
-{-| To be raised when older versions of the app can no longer read the rounds.
+{-| To be raised when older versions of the app can no longer read the result.
+
+1.  Only rounds, each with one target and number of arrows for all its ends.
+2.  Free shoots and prescribed rounds.
+
 -}
 formatVersion : Int
 formatVersion =
-    1
+    2
 
 
 appName : String
@@ -129,13 +174,14 @@ appName =
     "ArcheryScoreKeeper"
 
 
-encode : Rounds -> String
-encode rounds =
+encode : Store -> String
+encode store =
     Encode.encode 0 <|
         Encode.object
             [ ( "app", Encode.string appName )
             , ( "version", Encode.int formatVersion )
-            , ( "rounds", Encode.list encodeRecord (Dict.values rounds) )
+            , ( "rounds", Encode.list encodeRecord (Dict.values store.rounds) )
+            , ( "formats", Encode.list encodeCustomFormat (Dict.values store.formats) )
             ]
 
 
@@ -146,12 +192,42 @@ encodeRecord record =
         , ( "started", Maybe.withDefault Encode.null (Maybe.map encodeTime record.started) )
         , ( "updated", encodeTime record.updated )
         , ( "finished", Encode.bool record.finished )
-        , ( "target", Encode.string (Scorecard.faceName record.round.face) )
-        , ( "innerX", Encode.bool record.round.innerX )
-        , ( "arrows", Encode.int record.round.arrows )
+        , ( "format"
+          , case record.kind of
+                Free ->
+                    Encode.null
+
+                Prescribed format ->
+                    encodeFormat format
+          )
         , ( "ends", Scorecard.encode record.scorecard )
-        , ( "currentEnd", Encode.list (Encode.object << Scorecard.encodePosition) record.currentEnd )
+        , ( "currentEnd"
+          , Encode.object
+                (Scorecard.encodeRules record.rules
+                    ++ [ ( "positions", Scorecard.encodePositions record.currentEnd ) ]
+                )
+          )
         ]
+
+
+encodeCustomFormat : CustomFormat -> Encode.Value
+encodeCustomFormat { id, updated, format } =
+    Encode.object
+        [ ( "id", Encode.string id )
+        , ( "updated", encodeTime updated )
+        , ( "format", encodeFormat format )
+        ]
+
+
+encodeFormat : Format -> Encode.Value
+encodeFormat format =
+    Encode.object
+        (( "name", Encode.string format.name )
+            :: Scorecard.encodeRules format.rules
+            ++ [ ( "ends", Encode.int format.ends )
+               , ( "arrows", Encode.int format.arrows )
+               ]
+        )
 
 
 encodeTime : Posix -> Encode.Value
@@ -166,20 +242,28 @@ type Problem
 
 {-| One bad round makes everything unreadable, rather than losing it unnoticed.
 -}
-decode : String -> Result Problem Rounds
+decode : String -> Result Problem Store
 decode json =
-    case Decode.decodeString versionDecoder json of
-        Ok version ->
-            if version > formatVersion then
-                Err NewerVersion
+    let
+        read decoder =
+            Decode.decodeString decoder json |> Result.mapError (\_ -> Unreadable)
+    in
+    read versionDecoder
+        |> Result.andThen
+            (\version ->
+                if version > formatVersion then
+                    Err NewerVersion
 
-            else
-                Decode.decodeString (Decode.field "rounds" (Decode.list recordDecoder)) json
-                    |> Result.map (List.map (\record -> ( record.id, record )) >> Dict.fromList)
-                    |> Result.mapError (\_ -> Unreadable)
+                else if version == 1 then
+                    read (Decode.map (\rounds -> Store rounds Dict.empty) (Decode.field "rounds" (byId version1Decoder)))
 
-        Err _ ->
-            Err Unreadable
+                else
+                    read
+                        (Decode.map2 Store
+                            (Decode.field "rounds" (byId recordDecoder))
+                            (Decode.field "formats" (byId customFormatDecoder))
+                        )
+            )
 
 
 versionDecoder : Decoder Int
@@ -195,24 +279,53 @@ versionDecoder =
             )
 
 
+byId : Decoder { a | id : String } -> Decoder (Dict String { a | id : String })
+byId decoder =
+    Decode.list decoder
+        |> Decode.map (List.map (\item -> ( item.id, item )) >> Dict.fromList)
+
+
 recordDecoder : Decoder Record
 recordDecoder =
-    Decode.map7 Record
+    Decode.map8 Record
         (Decode.field "id" idDecoder)
         (Decode.field "started" (Decode.nullable timeDecoder))
         (Decode.field "updated" timeDecoder)
         (Decode.field "finished" Decode.bool)
-        roundDecoder
+        (Decode.field "format" (Decode.map (Maybe.withDefault Free) (Decode.nullable (Decode.map Prescribed formatDecoder))))
         (Decode.field "ends" Scorecard.decoder)
-        (Decode.field "currentEnd" (Decode.list Scorecard.positionDecoder))
+        (Decode.field "currentEnd" Scorecard.rulesDecoder)
+        (Decode.at [ "currentEnd", "positions" ] Scorecard.positionsDecoder)
 
 
-roundDecoder : Decoder Round
-roundDecoder =
-    Decode.map3 Round
-        (Decode.field "target" Scorecard.faceDecoder)
-        (Decode.field "innerX" Decode.bool)
-        (Decode.field "arrows" Scorecard.arrowsDecoder)
+customFormatDecoder : Decoder CustomFormat
+customFormatDecoder =
+    Decode.map3 CustomFormat
+        (Decode.field "id" idDecoder)
+        (Decode.field "updated" timeDecoder)
+        (Decode.field "format" formatDecoder)
+
+
+formatDecoder : Decoder Format
+formatDecoder =
+    Decode.map4 Format
+        (Decode.field "name" Decode.string)
+        Scorecard.rulesDecoder
+        (Decode.field "ends" (upTo Format.maxEnds))
+        (Decode.field "arrows" (upTo Format.maxArrows))
+
+
+upTo : Int -> Decoder Int
+upTo most =
+    Decode.int
+        |> Decode.andThen
+            (\number ->
+                if number >= 1 && number <= most then
+                    Decode.succeed number
+
+                else
+                    Decode.fail ("Unexpected number " ++ String.fromInt number)
+            )
 
 
 timeDecoder : Decoder Posix
@@ -233,3 +346,77 @@ idDecoder =
                 else
                     Decode.fail ("Unexpected id " ++ id)
             )
+
+
+
+-- Earlier versions
+
+
+{-| Rounds of version 1 had no required number of ends, so they are free shoots.
+-}
+version1Decoder : Decoder Record
+version1Decoder =
+    Scorecard.rulesDecoder
+        |> Decode.andThen
+            (\rules ->
+                Decode.map7 (\id started updated finished -> Record id started updated finished Free)
+                    (Decode.field "id" idDecoder)
+                    (Decode.field "started" (Decode.nullable timeDecoder))
+                    (Decode.field "updated" timeDecoder)
+                    (Decode.field "finished" Decode.bool)
+                    (Decode.field "ends" (plainEndsDecoder rules))
+                    (Decode.succeed rules)
+                    (Decode.field "currentEnd" Scorecard.positionsDecoder)
+            )
+
+
+{-| Ends that do not have their own rules.
+-}
+plainEndsDecoder : Rules -> Decoder Scorecard
+plainEndsDecoder rules =
+    Decode.list (Decode.map (End rules) Scorecard.entriesDecoder)
+        |> Decode.map Scorecard.fromEnds
+
+
+{-| The single round that the app stored before it kept several, if anything was
+shot.
+-}
+fromLegacy : Posix -> String -> Maybe Record
+fromLegacy now json =
+    let
+        toRecord rules scorecard currentEnd =
+            { id = "earlier-" ++ String.fromInt (Time.posixToMillis now)
+            , started = Nothing
+            , updated = now
+            , finished = False
+            , kind = Free
+            , scorecard = scorecard
+            , rules = rules
+            , currentEnd = currentEnd
+            }
+
+        withRules rules =
+            Decode.map2 (toRecord rules)
+                (Decode.field "ends" (plainEndsDecoder rules))
+                (Decode.field "currentEnd" Scorecard.positionsDecoder)
+
+        -- The very first version stored only the list of ends. Before the
+        -- field target was added there were no rules.
+        decoder =
+            Decode.oneOf
+                [ Scorecard.rulesDecoder |> Decode.andThen withRules
+                , withRules Target.defaultRules
+                , plainEndsDecoder Target.defaultRules
+                    |> Decode.map (\scorecard -> toRecord Target.defaultRules scorecard [])
+                ]
+    in
+    case Decode.decodeString decoder json of
+        Ok record ->
+            if Dict.isEmpty record.scorecard && List.isEmpty record.currentEnd then
+                Nothing
+
+            else
+                Just record
+
+        Err _ ->
+            Nothing
