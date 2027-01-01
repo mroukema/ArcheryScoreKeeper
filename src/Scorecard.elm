@@ -1,6 +1,6 @@
-module Scorecard exposing (End, Entry, Saved, Scorecard, addEnd, decode, encode, endFromShots, endTotal, positions, total, xCount)
+module Scorecard exposing (End, Entry, Legacy, Scorecard, addEnd, arrowCount, arrowsDecoder, decoder, encode, encodePosition, endFromShots, endTotal, faceDecoder, faceName, legacyDecoder, positionDecoder, positions, total, xCount)
 
-{-| The finished ends of a round, and how everything is stored in the browser.
+{-| The finished ends of a round, and how they are stored.
 -}
 
 import Dict exposing (Dict)
@@ -61,6 +61,11 @@ xCount scorecard =
         |> List.length
 
 
+arrowCount : Scorecard -> Int
+arrowCount scorecard =
+    List.sum (List.map List.length (Dict.values scorecard))
+
+
 {-| Where every arrow landed, or Nothing if that is not known for all of them.
 -}
 positions : End -> Maybe (List FloatPosition)
@@ -72,25 +77,9 @@ positions end =
 -- Saving
 
 
-{-| What is kept between visits. `currentEnd` is the arrows placed so far.
--}
-type alias Saved =
-    { round : Round
-    , scorecard : Scorecard
-    , currentEnd : List FloatPosition
-    }
-
-
-encode : Saved -> String
-encode saved =
-    Encode.encode 0 <|
-        Encode.object
-            [ ( "target", Encode.string (faceName saved.round.face) )
-            , ( "innerX", Encode.bool saved.round.innerX )
-            , ( "arrows", Encode.int saved.round.arrows )
-            , ( "ends", Encode.list (Encode.list encodeEntry) (Dict.values saved.scorecard) )
-            , ( "currentEnd", Encode.list (Encode.object << encodePosition) saved.currentEnd )
-            ]
+encode : Scorecard -> Encode.Value
+encode scorecard =
+    Encode.list (Encode.list encodeEntry) (Dict.values scorecard)
 
 
 faceName : Face -> String
@@ -120,31 +109,32 @@ encodePosition pos =
     ]
 
 
-{-| Missing or unreadable data gives an empty scorecard.
+{-| What earlier versions of the app stored: a single round. `currentEnd` is the
+arrows placed so far.
 -}
-decode : Maybe String -> Saved
-decode saved =
-    saved
-        |> Maybe.andThen (Decode.decodeString savedDecoder >> Result.toMaybe)
-        |> Maybe.withDefault (Saved Target.defaultRound Dict.empty [])
+type alias Legacy =
+    { round : Round
+    , scorecard : Scorecard
+    , currentEnd : List FloatPosition
+    }
 
 
 {-| The first version of the app stored only the list of ends. Before the field
 target was added there was no round.
 -}
-savedDecoder : Decoder Saved
-savedDecoder =
+legacyDecoder : Decoder Legacy
+legacyDecoder =
     Decode.oneOf
-        [ Decode.map3 Saved
-            roundDecoder
-            (Decode.field "ends" scorecardDecoder)
+        [ Decode.map3 Legacy
+            legacyRoundDecoder
+            (Decode.field "ends" decoder)
             (Decode.field "currentEnd" (Decode.list positionDecoder))
-        , Decode.map (\scorecard -> Saved Target.defaultRound scorecard []) scorecardDecoder
+        , Decode.map (\scorecard -> Legacy Target.defaultRound scorecard []) decoder
         ]
 
 
-roundDecoder : Decoder Round
-roundDecoder =
+legacyRoundDecoder : Decoder Round
+legacyRoundDecoder =
     Decode.map3 Round
         (Decode.map (Maybe.withDefault Target.defaultRound.face)
             (Decode.maybe (Decode.field "target" faceDecoder))
@@ -186,8 +176,8 @@ faceDecoder =
             )
 
 
-scorecardDecoder : Decoder Scorecard
-scorecardDecoder =
+decoder : Decoder Scorecard
+decoder =
     Decode.list (Decode.list entryDecoder)
         |> Decode.map (List.foldl addEnd Dict.empty)
 

@@ -1,4 +1,4 @@
-module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, subscriptions, summary, update)
+module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, scores, subscriptions, update)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
@@ -8,7 +8,6 @@ import Arrow
 import Browser.Dom as Dom
 import Browser.Events
 import Dict exposing (Dict)
-import Element exposing (Element)
 import Json.Decode as Decode
 import Process
 import Svg exposing (Svg)
@@ -16,7 +15,7 @@ import Svg.Attributes as SvgAttr
 import Svg.Events
 import Target exposing (Round)
 import Task
-import Types exposing (ArrowSpec, FloatPosition, Shot)
+import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
 
 
 
@@ -796,24 +795,9 @@ onTouchStart =
         (Decode.map (\pos -> ( TouchStarted pos, True )) touchPosition)
 
 
-summary : String -> Model -> Element msg
-summary title model =
-    let
-        label index =
-            Dict.get index model.shots
-                |> Maybe.map (.score >> .label)
-                |> Maybe.withDefault "-"
-
-        total =
-            Dict.values model.shots
-                |> List.map (.score >> .value)
-                |> List.sum
-    in
-    -- A wrapped row sticks out by half its spacing, which would make the page
-    -- scroll sideways on a phone.
-    Element.el [ Element.width Element.fill, Element.clip ] <|
-        Element.wrappedRow [ Element.width Element.fill, Element.spacing 12 ]
-            (Element.text title
-                :: List.map (label >> Element.text) (List.range 1 model.size)
-                ++ [ Element.text ("Total " ++ String.fromInt total) ]
-            )
+{-| The score of each arrow of the end, or Nothing for one still to be placed.
+-}
+scores : Model -> List (Maybe Score)
+scores model =
+    List.range 1 model.size
+        |> List.map (\index -> Maybe.map .score (Dict.get index model.shots))

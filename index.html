@@ -1,6 +1,8 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
+    <meta charset="utf-8">
+    <title>Archery Score Keeper</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -9,29 +11,113 @@
     <script src="elm.js"></script>
     <script>
     (function () {
-        var storageKey = "archeryScorecard";
+        var roundsKey = "archeryRounds";
+        var unreadableKey = "archeryRoundsUnreadable";
+        // Holds the single scorecard of earlier versions. Only read, never changed.
+        var legacyKey = "archeryScorecard";
 
         // localStorage throws if the browser blocks it; the app still works, unsaved.
-        function load() {
+        function load(key) {
             try {
-                return localStorage.getItem(storageKey);
+                return localStorage.getItem(key);
             } catch (e) {
-                console.warn("Could not load the scorecard", e);
+                console.warn("Could not load " + key, e);
                 return null;
             }
         }
 
+        function store(key, value) {
+            try {
+                localStorage.setItem(key, value);
+                return true;
+            } catch (e) {
+                console.warn("Could not save " + key, e);
+                return false;
+            }
+        }
+
+        // What this tab last loaded or saved, to notice changes by another tab.
+        var known = load(roundsKey);
+
         var app = Elm.Main.init({
             node: document.getElementById("elmMain"),
-            flags: load()
+            flags: {
+                saved: known,
+                legacy: load(legacyKey),
+                page: location.hash,
+                now: Date.now()
+            }
         });
 
-        app.ports.saveScorecard.subscribe(function (json) {
-            try {
-                localStorage.setItem(storageKey, json);
-            } catch (e) {
-                console.warn("Could not save the scorecard", e);
+        app.ports.saveRounds.subscribe(function (json) {
+            known = json;
+            if (!store(roundsKey, json)) {
+                app.ports.saveFailed.send(null);
             }
+        });
+
+        app.ports.keepUnreadable.subscribe(function (json) {
+            store(unreadableKey, json);
+        });
+
+        function checkOtherTabs() {
+            var stored = load(roundsKey);
+            if (stored !== null && stored !== known) {
+                known = stored;
+                app.ports.roundsChanged.send(stored);
+            }
+        }
+
+        window.addEventListener("storage", checkOtherTabs);
+        document.addEventListener("visibilitychange", checkOtherTabs);
+
+        app.ports.download.subscribe(function (file) {
+            var url = URL.createObjectURL(
+                new Blob([file.contents], { type: "application/json" })
+            );
+            var link = document.createElement("a");
+            link.href = url;
+            link.download = file.name;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(function () {
+                URL.revokeObjectURL(url);
+            }, 60000);
+        });
+
+        // Some phones only report the chosen file if the input is on the page.
+        var picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = ".json,application/json";
+        picker.hidden = true;
+        document.body.appendChild(picker);
+
+        picker.addEventListener("change", function () {
+            var file = picker.files[0];
+            if (!file) {
+                return;
+            }
+            var reader = new FileReader();
+            reader.onloadend = function () {
+                // Picking the same file again should also count as a change.
+                picker.value = "";
+                // Nothing could be read: let the app report it as a bad file.
+                app.ports.pickedFile.send(reader.result || "");
+            };
+            reader.readAsText(file);
+        });
+
+        app.ports.pickFile.subscribe(function () {
+            picker.click();
+        });
+
+        app.ports.replacePage.subscribe(function (page) {
+            location.replace(page);
+        });
+
+        window.addEventListener("hashchange", function () {
+            app.ports.pageChanged.send(location.hash);
         });
 
         // Keep a copy for offline use. Only on the published site, so that local
