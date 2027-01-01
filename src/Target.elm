@@ -1,4 +1,4 @@
-module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, viewBox)
+module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, view, viewBox)
 
 import String exposing (fromFloat, fromInt)
 import Svg exposing (svg, Attribute, Svg)
@@ -287,6 +287,11 @@ elementId face =
     (targetFor face).id
 
 
+view : Face -> Svg msg
+view face =
+    (targetFor face).view
+
+
 viewBox : Face -> ViewBox
 viewBox face =
     (targetFor face).viewBox
@@ -312,7 +317,7 @@ targetElement { viewport, round } overlay =
         , SvgAttr.height "100%"
         , SvgAttr.viewBox <| viewBoxToAttributeString target.viewBox
         , SvgAttr.id target.id
-        , SvgAttr.style "touch-action: manipulation"
+        , SvgAttr.style "touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none"
         ]
         (target.view :: overlay)
         |> Element.html

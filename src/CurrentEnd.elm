@@ -10,12 +10,13 @@ import Browser.Events
 import Dict exposing (Dict)
 import Element exposing (Element)
 import Json.Decode as Decode
+import Process
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
 import Svg.Events
 import Target exposing (Round)
 import Task
-import Types exposing (FloatPosition, Shot)
+import Types exposing (ArrowSpec, FloatPosition, Shot)
 
 
 
@@ -27,6 +28,36 @@ type alias Model =
     , size : Int
     , selected : Maybe Int
     , drag : Maybe Drag
+    , press : Maybe Press
+    , lens : Maybe Lens
+    , touchId : Int
+    }
+
+
+{-| A finger on the target that is not dragging an arrow. Once it has been held
+for a moment it is `aiming`: the selected arrow follows it, and is placed where
+it lifts. Until then it can still turn out to be a swipe or a tap.
+
+With `native` the browser follows up a tap with mouse events.
+
+-}
+type alias Press =
+    { start : FloatPosition
+    , pos : FloatPosition
+    , aiming : Bool
+    , native : Bool
+    }
+
+
+{-| The magnifying glass. `finger` and `point`, the middle of the magnified
+part, are on the target. `top` is the highest visible part of the target and
+`pixel` the size of a pixel, both in target units.
+-}
+type alias Lens =
+    { finger : FloatPosition
+    , point : FloatPosition
+    , top : Float
+    , pixel : Float
     }
 
 
@@ -41,6 +72,7 @@ type alias Drag =
     , threshold : Float
     , moved : Bool
     , wasSelected : Bool
+    , byTouch : Bool
     }
 
 
@@ -50,6 +82,9 @@ init size =
     , size = size
     , selected = Just 1
     , drag = Nothing
+    , press = Nothing
+    , lens = Nothing
+    , touchId = 0
     }
 
 
@@ -94,7 +129,7 @@ fromPositions round size placed =
 
 isDragging : Model -> Bool
 isDragging model =
-    model.drag /= Nothing
+    model.drag /= Nothing || model.press /= Nothing
 
 
 
@@ -116,11 +151,17 @@ type Msg
     | MovedShot Drag FloatPosition (Result Dom.Error Dom.Element)
     | TouchStarted FloatPosition
     | TouchMoved FloatPosition
-    | TouchEnded
+    | TouchEnded Bool
     | TouchCancelled
     | GrabbedNearest FloatPosition (Result Dom.Error Dom.Element)
-    | LiftedTouch (Result Dom.Error Dom.Element)
+    | LiftedTouch Bool (Result Dom.Error Dom.Element)
     | DroppedTouch
+    | TouchedTarget FloatPosition
+    | StartedPress FloatPosition
+    | FollowedTouch FloatPosition (Result Dom.Error Dom.Element)
+    | WaitedForHold Int
+    | HeldTouch Int (Result Dom.Error Dom.Element)
+    | IgnoredMenu
 
 
 update : Round -> Msg -> Model -> ( Model, Cmd Msg )
@@ -132,7 +173,7 @@ update round msg model =
         PressedArrow index pos ->
             ( { model
                 | selected = Just index
-                , drag = startDrag mouseThreshold index pos model
+                , drag = startDrag False index pos model
               }
             , Cmd.none
             )
@@ -185,12 +226,22 @@ update round msg model =
 
                 to =
                     toTarget round target pos
+
+                point =
+                    { x = drag.origin.x + to.x - from.x
+                    , y = drag.origin.y + to.y - from.y
+                    }
             in
             ( setShot round drag.index
-                { x = drag.origin.x + to.x - from.x
-                , y = drag.origin.y + to.y - from.y
+                point
+                { model
+                    | lens =
+                        if drag.byTouch && model.drag /= Nothing then
+                            lensAt round target pos point
+
+                        else
+                            Nothing
                 }
-                model
             , Cmd.none
             )
 
@@ -201,10 +252,10 @@ update round msg model =
             ( model, locateTarget round (GrabbedNearest pos) )
 
         TouchMoved pos ->
-            ( model, locateTarget round (\_ -> Dragged pos) )
+            ( model, locateTarget round (FollowedTouch pos) )
 
-        TouchEnded ->
-            ( model, locateTarget round LiftedTouch )
+        TouchEnded prevented ->
+            ( model, locateTarget round (LiftedTouch prevented) )
 
         TouchCancelled ->
             ( model, locateTarget round (\_ -> DroppedTouch) )
@@ -213,27 +264,91 @@ update round msg model =
             ( { model
                 | drag =
                     nearestArrow (toTarget round target pos) model
-                        |> Maybe.andThen (\index -> startDrag touchThreshold index pos model)
+                        |> Maybe.andThen (\index -> startDrag True index pos model)
+                , press = Nothing
+                , touchId = model.touchId + 1
               }
-            , Cmd.none
+            , waitForHold
+                (if firstEmpty model == Nothing then
+                    holdTime
+
+                 else
+                    holdTimeBesideArrow
+                )
+                (model.touchId + 1)
             )
 
         GrabbedNearest _ (Err _) ->
             ( model, Cmd.none )
 
-        LiftedTouch result ->
-            case model.drag of
-                Just drag ->
-                    ( liftTouch round drag result { model | drag = Nothing }, Cmd.none )
+        LiftedTouch prevented result ->
+            let
+                lifted =
+                    { model | drag = Nothing, press = Nothing, lens = Nothing }
+            in
+            case ( model.press, model.drag ) of
+                ( Just press, _ ) ->
+                    ( liftPress round prevented press result lifted, Cmd.none )
 
-                Nothing ->
+                ( Nothing, Just drag ) ->
+                    ( liftTouch round drag result lifted, Cmd.none )
+
+                ( Nothing, Nothing ) ->
                     ( model, Cmd.none )
+
+        TouchedTarget pos ->
+            ( model, locateTarget round (\_ -> StartedPress pos) )
+
+        StartedPress pos ->
+            ( { model
+                | press = Just { start = pos, pos = pos, aiming = False, native = True }
+                , drag = Nothing
+                , touchId = model.touchId + 1
+              }
+            , waitForHold holdTime (model.touchId + 1)
+            )
+
+        FollowedTouch pos result ->
+            case ( model.press, result ) of
+                ( Just press, Ok target ) ->
+                    if press.aiming then
+                        ( aim round target { press | pos = pos } model, Cmd.none )
+
+                    else if Target.distance press.start pos > touchThreshold then
+                        ( { model | press = Nothing }, Cmd.none )
+
+                    else
+                        ( { model | press = Just { press | pos = pos } }, Cmd.none )
+
+                ( Just _, Err _ ) ->
+                    ( model, Cmd.none )
+
+                ( Nothing, _ ) ->
+                    update round (Dragged pos) model
+
+        WaitedForHold touchId ->
+            ( model, locateTarget round (HeldTouch touchId) )
+
+        HeldTouch touchId (Ok target) ->
+            if touchId == model.touchId then
+                ( holdTouch round target model, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        HeldTouch _ (Err _) ->
+            ( model, Cmd.none )
+
+        IgnoredMenu ->
+            ( model, Cmd.none )
 
         DroppedTouch ->
             case model.drag of
                 Just drag ->
                     ( { model
                         | drag = Nothing
+                        , press = Nothing
+                        , lens = Nothing
                         , selected =
                             if drag.moved then
                                 firstEmpty model
@@ -245,7 +360,7 @@ update round msg model =
                     )
 
                 Nothing ->
-                    ( model, Cmd.none )
+                    ( { model | press = Nothing, lens = Nothing }, Cmd.none )
 
 
 mouseThreshold : Float
@@ -258,17 +373,128 @@ touchThreshold =
     8
 
 
-startDrag : Float -> Int -> FloatPosition -> Model -> Maybe Drag
-startDrag threshold index pos model =
+{-| How long a finger must stay put before it is aiming, in milliseconds. Long
+enough to start a swipe first.
+-}
+holdTime : Float
+holdTime =
+    120
+
+
+{-| Beside a placed arrow a hold aims the next one, and a slide drags the placed
+one. This leaves time to start sliding gently.
+-}
+holdTimeBesideArrow : Float
+holdTimeBesideArrow =
+    200
+
+
+waitForHold : Float -> Int -> Cmd Msg
+waitForHold time touchId =
+    Task.perform (\_ -> WaitedForHold touchId) (Process.sleep time)
+
+
+{-| Holding aims the next arrow, also close to one that is already there. Once
+the end is full it is that arrow that can be moved.
+-}
+holdTouch : Round -> Dom.Element -> Model -> Model
+holdTouch round target model =
+    case ( model.press, model.drag ) of
+        ( Just press, _ ) ->
+            if model.selected == Nothing then
+                model
+
+            else
+                aim round target { press | aiming = True } model
+
+        ( Nothing, Just drag ) ->
+            if drag.moved || not drag.byTouch then
+                model
+
+            else if firstEmpty model /= Nothing then
+                aim round
+                    target
+                    { start = drag.start, pos = drag.start, aiming = True, native = False }
+                    { model | drag = Nothing }
+
+            else
+                { model | lens = lensAt round target drag.start drag.origin }
+
+        ( Nothing, Nothing ) ->
+            model
+
+
+aim : Round -> Dom.Element -> Press -> Model -> Model
+aim round target press model =
+    { model
+        | press = Just press
+        , lens = lensAt round target press.pos (toTarget round target press.pos)
+    }
+
+
+{-| The finger is in page coordinates, the point to magnify is on the target.
+There is nothing to magnify off the edge of the target.
+-}
+lensAt : Round -> Dom.Element -> FloatPosition -> FloatPosition -> Maybe Lens
+lensAt round target finger point =
+    if onTarget round point then
+        Just
+            { finger = toTarget round target finger
+            , point = point
+            , top = (toTarget round target { x = 0, y = max target.element.y target.viewport.y }).y
+            , pixel = (Target.viewBox round.face).width / target.element.width
+            }
+
+    else
+        Nothing
+
+
+onTarget : Round -> FloatPosition -> Bool
+onTarget round pos =
+    let
+        box =
+            Target.viewBox round.face
+    in
+    (pos.x >= box.left)
+        && (pos.x <= box.left + box.width)
+        && (pos.y >= box.top)
+        && (pos.y <= box.top + box.height)
+
+
+{-| Lifting off the edge of the target places nothing. If the browser was not
+stopped from following up with mouse events, those place the arrow.
+-}
+liftPress : Round -> Bool -> Press -> Result Dom.Error Dom.Element -> Model -> Model
+liftPress round prevented press result model =
+    case result of
+        Ok target ->
+            if press.aiming && (prevented || not press.native) && onTarget round (toTarget round target press.pos) then
+                placeShot round press.pos target model
+
+            else
+                model
+
+        Err _ ->
+            model
+
+
+startDrag : Bool -> Int -> FloatPosition -> Model -> Maybe Drag
+startDrag byTouch index pos model =
     Dict.get index model.shots
         |> Maybe.map
             (\shot ->
                 { index = index
                 , start = pos
                 , origin = shot.arrow.pos
-                , threshold = threshold
+                , threshold =
+                    if byTouch then
+                        touchThreshold
+
+                    else
+                        mouseThreshold
                 , moved = False
                 , wasSelected = model.selected == Just index
+                , byTouch = byTouch
                 }
             )
 
@@ -388,27 +614,133 @@ touchPosition =
 touch area around each arrow, then the arrows with the selected one on top.
 
 Touch events keep going to the element the touch started on, so moves and ends
-are handled by the group around everything.
+are handled by the group around everything. That element must stay on the page,
+so an arrow being aimed is drawn last and only added to the end when it is
+placed.
 
 -}
-overlay : Model -> List (Svg Msg)
-overlay model =
+overlay : Round -> Model -> List (Svg Msg)
+overlay round model =
     let
+        aiming =
+            Maybe.map .aiming model.press == Just True
+
+        aimed =
+            if aiming then
+                Maybe.map .point model.lens
+
+            else
+                Nothing
+
+        -- An arrow that is already placed moves along with the aim.
+        shots =
+            case ( aimed, model.selected ) of
+                ( Just point, Just index ) ->
+                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow round (Arrow.defaultArrow point))) model.shots
+
+                _ ->
+                    model.shots
+
+        newArrow =
+            case ( aimed, firstEmpty model ) of
+                ( Just point, Just _ ) ->
+                    [ Arrow.defaultArrow point ]
+
+                _ ->
+                    []
+
         ( selected, others ) =
-            Dict.toList model.shots
+            Dict.toList shots
                 |> List.partition (\( index, _ ) -> model.selected == Just index)
     in
     [ Svg.g
-        [ Svg.Events.on "touchmove" (Decode.map TouchMoved touchPosition)
-        , Svg.Events.on "touchend" (Decode.succeed TouchEnded)
+        [ Svg.Events.on "touchstart" secondTouch
+        , Svg.Events.preventDefaultOn "touchmove"
+            (Decode.map (\pos -> ( TouchMoved pos, aiming )) touchPosition)
+        , Svg.Events.preventDefaultOn "touchend" (Decode.succeed ( TouchEnded aiming, aiming ))
+        , Svg.Events.preventDefaultOn "contextmenu" <|
+            if isDragging model then
+                Decode.succeed ( IgnoredMenu, True )
+
+            else
+                Decode.fail "Not touching"
         , Svg.Events.on "touchcancel" (Decode.succeed TouchCancelled)
         ]
         (clickArea
-            :: List.map touchArea (Dict.values model.shots)
+            :: List.map touchArea (Dict.values shots)
             ++ List.map (arrowView False) others
             ++ List.map (arrowView True) selected
+            ++ List.map (Arrow.arrow [ SvgAttr.pointerEvents "none" ] True) newArrow
+            ++ (Maybe.map (lensView round (List.map .arrow (Dict.values shots) ++ newArrow)) model.lens
+                    |> Maybe.map List.singleton
+                    |> Maybe.withDefault []
+               )
         )
     ]
+
+
+{-| Two fingers are for zooming the page.
+-}
+secondTouch : Decode.Decoder Msg
+secondTouch =
+    Decode.map (\_ -> TouchCancelled) (Decode.at [ "touches", "1" ] pagePosition)
+
+
+{-| The target and arrows again, magnified in a circle clear of the finger. That
+is above it, sliding round to the side where there is no room above.
+-}
+lensView : Round -> List ArrowSpec -> Lens -> Svg Msg
+lensView round arrows { finger, point, top, pixel } =
+    let
+        box =
+            Target.viewBox round.face
+
+        radius =
+            60 * pixel
+
+        reach =
+            110 * pixel
+
+        y =
+            max (top + radius) (finger.y - reach)
+
+        aside =
+            sqrt (max 0 (reach ^ 2 - (finger.y - y) ^ 2))
+
+        x =
+            (if finger.x < 0 then
+                finger.x + aside
+
+             else
+                finger.x - aside
+            )
+                |> clamp (box.left + radius) (box.left + box.width - radius)
+
+        circle attributes =
+            Svg.circle
+                (SvgAttr.cx (String.fromFloat x)
+                    :: SvgAttr.cy (String.fromFloat y)
+                    :: SvgAttr.r (String.fromFloat radius)
+                    :: attributes
+                )
+                []
+
+        translate dx dy =
+            "translate(" ++ String.fromFloat dx ++ ", " ++ String.fromFloat dy ++ ")"
+    in
+    Svg.g [ SvgAttr.id "Lens", SvgAttr.pointerEvents "none" ]
+        [ Svg.clipPath [ SvgAttr.id "LensEdge" ] [ circle [] ]
+        , circle [ SvgAttr.fill "white" ]
+        , Svg.g [ SvgAttr.clipPath "url(#LensEdge)" ]
+            [ Svg.g [ SvgAttr.transform (translate x y ++ " scale(3) " ++ translate -point.x -point.y) ]
+                (Target.view round.face :: List.map (Arrow.arrow [] False) arrows)
+            ]
+        , circle
+            [ SvgAttr.fill "none"
+            , SvgAttr.stroke "#555"
+            , SvgAttr.strokeWidth (String.fromFloat (3 * pixel))
+            ]
+        ]
 
 
 clickArea : Svg Msg
@@ -420,6 +752,7 @@ clickArea =
         , SvgAttr.height "100%"
         , SvgAttr.fillOpacity "0"
         , onPress PressedTarget
+        , Svg.Events.on "touchstart" (Decode.map TouchedTarget touchPosition)
         ]
         []
 
@@ -454,8 +787,8 @@ onPress toMsg =
 
 
 {-| preventDefault stops the page scrolling, and stops the browser following up
-with mouse events. Touches elsewhere on the target are left alone, so swiping
-scrolls and a tap arrives as a mousedown.
+with mouse events. Touches elsewhere on the target are left alone until they are
+held, so swiping scrolls and a tap arrives as a mousedown.
 -}
 onTouchStart : Svg.Attribute Msg
 onTouchStart =
