@@ -6,6 +6,8 @@ import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
 import CurrentEnd
 import Dict exposing (Dict)
+import Distance exposing (Distance)
+import DistanceField
 import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, link, maximum, mouseOver, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
@@ -18,7 +20,7 @@ import Html exposing (Html)
 import Ports
 import Rounds exposing (CustomFormat, Kind(..), Record, Store)
 import Scorecard exposing (End)
-import Target exposing (Rules)
+import Target exposing (Face, Rules)
 import Task
 import Time exposing (Posix)
 import Ui
@@ -108,6 +110,10 @@ type Msg
     | CreatedFormat Format Posix
     | DeletedFormat
     | ChoseRules Rules
+    | ToggledSetup
+    | TypedDistance DistanceField.Model
+    | UsedDistanceForAll Distance
+    | Viewed Spot
     | RemovedArrow
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
@@ -155,13 +161,24 @@ type alias Draft =
     }
 
 
-{-| `rules` are those of the end on the target.
+{-| `rules` are those of the end on the target. They can be changed while `setup`
+is there. `viewing` is which arrows to show once all ends are shot.
 -}
 type alias OpenRound =
     { id : String
     , rules : Rules
     , currentEnd : CurrentEnd.Model
     , editing : Maybe Editing
+    , setup : Maybe DistanceField.Model
+    , viewing : Maybe Spot
+    }
+
+
+{-| A target at a distance.
+-}
+type alias Spot =
+    { face : Face
+    , distance : Maybe Distance
     }
 
 
@@ -185,21 +202,26 @@ openRound : Record -> OpenRound
 openRound record =
     { id = record.id
     , rules = record.rules
-    , currentEnd = CurrentEnd.fromPositions record.rules (arrowLimit record.kind) record.currentEnd
+    , currentEnd = CurrentEnd.fromPositions record.rules (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
     , editing = Nothing
+    , setup = Nothing
+    , viewing = Nothing
     }
 
 
-{-| How many arrows every end must have, if that is prescribed.
+{-| The number of the end being shot.
 -}
-arrowLimit : Kind -> Maybe Int
-arrowLimit kind =
-    case kind of
-        Free ->
-            Nothing
+nextEnd : Record -> Int
+nextEnd record =
+    Dict.size record.scorecard + 1
 
-        Prescribed format ->
-            Just format.arrows
+
+{-| The number of the end on the target.
+-}
+shownEnd : OpenRound -> Record -> Int
+shownEnd open record =
+    Maybe.map .endNumber open.editing
+        |> Maybe.withDefault (nextEnd record)
 
 
 {-| The round on the page, if there is one.
@@ -382,6 +404,52 @@ update msg model =
                     else
                         ( model, Cmd.none )
 
+        ToggledSetup ->
+            withRound model <|
+                \open _ ->
+                    ( { model
+                        | page =
+                            RoundPage
+                                { open
+                                    | setup =
+                                        if open.setup == Nothing then
+                                            Just (DistanceField.fromDistance open.rules.distance)
+
+                                        else
+                                            Nothing
+                                }
+                      }
+                    , Cmd.none
+                    )
+
+        TypedDistance typed ->
+            withRound model <|
+                \open record ->
+                    let
+                        rules =
+                            open.rules
+
+                        -- Keep the last good distance until this is one too.
+                        distance =
+                            DistanceField.toDistance typed
+                                |> Result.withDefault rules.distance
+                    in
+                    if Rounds.distanceIsOpen record.kind (shownEnd open record) then
+                        saveCurrentEnd { open | setup = Just typed, rules = { rules | distance = distance } } record model
+
+                    else
+                        ( model, Cmd.none )
+
+        UsedDistanceForAll distance ->
+            withRound model <|
+                \_ record ->
+                    saveRecord { record | scorecard = Dict.map (setDistance record.kind distance) record.scorecard } model
+
+        Viewed spot ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | viewing = Just spot } }, Cmd.none )
+
         RemovedArrow ->
             withRound model <|
                 \open record ->
@@ -406,14 +474,14 @@ update msg model =
                         ( Just shots, Just { endNumber, resume, resumeRules } ) ->
                             saveRecord
                                 { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules shots) record.scorecard }
-                                { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing } }
+                                { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing, setup = Nothing } }
 
                         ( Just shots, Nothing ) ->
                             let
                                 added =
                                     { record
                                         | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules shots) record.scorecard
-                                        , rules = open.rules
+                                        , rules = Rounds.nextRules record.kind (nextEnd record + 1) open.rules
                                         , currentEnd = []
                                     }
                             in
@@ -433,8 +501,9 @@ update msg model =
                                     RoundPage
                                         { open
                                             | rules = rules
-                                            , currentEnd = CurrentEnd.fromPositions rules (arrowLimit record.kind) positions
+                                            , currentEnd = CurrentEnd.fromPositions rules (Rounds.arrowLimit record.kind endNumber) positions
                                             , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules }
+                                            , setup = Nothing
                                         }
                               }
                             , scrollToTop
@@ -448,7 +517,7 @@ update msg model =
                 \open _ ->
                     case open.editing of
                         Just { resume, resumeRules } ->
-                            ( { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing } }, Cmd.none )
+                            ( { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing, setup = Nothing } }, Cmd.none )
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -539,6 +608,21 @@ withRound model change =
 savedEnd endNumber record =
     Dict.get endNumber record.scorecard
         |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.positions end))
+
+
+{-| A prescribed distance stays as it is.
+-}
+setDistance : Kind -> Distance -> Int -> End -> End
+setDistance kind distance endNumber end =
+    let
+        rules =
+            end.rules
+    in
+    if Rounds.distanceIsOpen kind endNumber then
+        { end | rules = { rules | distance = Just distance } }
+
+    else
+        end
 
 
 {-| What the last free shoot was shot on, to start the next one with.
@@ -822,13 +906,22 @@ roundLink zone record =
                 [ column [ width fill, spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text (roundName record) ]
                     , Ui.muted (startedAt zone record)
+                    , case ( record.kind, spots record ) of
+                        ( Free, [ spot ] ) ->
+                            Ui.muted (Target.describe spot)
+
+                        ( Free, _ :: _ ) ->
+                            Ui.muted "Several targets or distances"
+
+                        _ ->
+                            none
                     , Ui.muted <|
                         case record.kind of
                             Free ->
                                 plural (Dict.size record.scorecard) "end" ++ ", " ++ plural (Scorecard.arrowCount record.scorecard) "arrow"
 
                             Prescribed format ->
-                                String.fromInt (Dict.size record.scorecard) ++ " of " ++ plural format.ends "end"
+                                String.fromInt (Dict.size record.scorecard) ++ " of " ++ plural (Format.endCount format) "end"
                     ]
                 , column [ alignRight, spacing 6 ]
                     [ el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ]
@@ -856,14 +949,14 @@ newRoundPage model =
         , title "New round"
         , Ui.card []
             [ Ui.heading "Free shoot"
-            , Ui.muted "Any number of ends, with as many arrows as you like. You can change target between ends."
+            , Ui.muted "Any number of ends, with as many arrows as you like. You can change the target and distance between ends."
             , Ui.primaryButton (StartedRound Free) "Start free shoot"
             ]
         , Ui.card [ padding 0, spacing 0, Element.clip ]
             (column [ width fill, padding 12, spacing 12 ]
                 [ Ui.heading "Your prescribed rounds"
                 , if List.isEmpty custom then
-                    Ui.muted "Set the target, ends and arrows of a round once, then start it from here."
+                    Ui.muted "Set the targets, distances, ends and arrows of a round once, then start it from here."
 
                   else
                     none
@@ -872,7 +965,7 @@ newRoundPage model =
                 :: List.map (\{ id, format } -> formatRow (Just id) format) custom
             )
         , Ui.card [ padding 0, spacing 0, Element.clip ]
-            (el [ padding 12 ] (Ui.heading "Standard rounds")
+            (el [ padding 12 ] (Ui.heading "Ready-made rounds")
                 :: List.map (formatRow Nothing) Format.builtIn
             )
         ]
@@ -916,10 +1009,10 @@ buildPage model draft =
                 "Edit prescribed round"
         , Element.map FormMsg (FormatForm.view draft.form)
         , case FormatForm.toFormat draft.form of
-            Just format ->
+            Ok format ->
                 Ui.primaryButton (SavedFormat format) "Save prescribed round"
 
-            Nothing ->
+            Err _ ->
                 none
         , if draft.id == Nothing then
             none
@@ -948,11 +1041,7 @@ roundPage screen model open record =
             400
 
         headerHeight =
-            if record.kind == Free && not record.finished then
-                160
-
-            else
-                100
+            170
 
         targetSize =
             if wide then
@@ -972,7 +1061,12 @@ roundPage screen model open record =
                 , Ui.muted <|
                     case record.kind of
                         Free ->
-                            startedAt model.zone record
+                            case ( done, spots record ) of
+                                ( True, [ spot ] ) ->
+                                    startedAt model.zone record ++ "  ·  " ++ Target.describe spot
+
+                                _ ->
+                                    startedAt model.zone record
 
                         Prescribed format ->
                             startedAt model.zone record ++ "  ·  " ++ Format.describe format
@@ -980,35 +1074,67 @@ roundPage screen model open record =
 
         target =
             if done then
-                Target.targetElement targetSize shownFace (shotArrows shownFace record)
+                Target.targetElement targetSize shownSpot.face (shotArrows shownSpot record)
 
             else
                 Target.targetElement targetSize open.rules.face (CurrentEnd.overlay open.rules open.currentEnd)
                     |> Element.map CurrentEndMsg
 
-        -- A free shoot can have arrows on several targets. Show the last one used.
-        shownFace =
-            List.reverse (Dict.values record.scorecard)
-                |> List.head
-                |> Maybe.map (.rules >> .face)
-                |> Maybe.withDefault record.rules.face
+        -- Show one target at a time, at first the last one used.
+        shownSpot =
+            case open.viewing of
+                Just spot ->
+                    spot
 
-        facePicker =
-            if record.kind == Free && not record.finished then
-                row [ spacing 8, paddingXY 12 0 ]
-                    (List.map
-                        (\face ->
-                            let
-                                rules =
-                                    open.rules
-                            in
-                            Ui.choice (rules.face == face) (ChoseRules { rules | face = face }) (Target.faceName face)
+                Nothing ->
+                    List.reverse (spots record)
+                        |> List.head
+                        |> Maybe.withDefault (spotOf record.rules)
+
+        canSetUp =
+            Rounds.distanceIsOpen record.kind (shownEnd open record)
+
+        aboveTarget =
+            el [ width fill, paddingXY 12 0 ] <|
+                if not done then
+                    row [ width fill, spacing 12 ]
+                        [ paragraph [ Font.size 18, Font.semiBold ] [ text (Target.describe open.rules) ]
+                        , if canSetUp then
+                            Ui.button ToggledSetup <|
+                                if open.setup /= Nothing then
+                                    "Done"
+
+                                else if record.kind == Free then
+                                    "Change target or distance"
+
+                                else
+                                    "Set distance"
+
+                          else
+                            none
+                        ]
+
+                else if List.length (spots record) > 1 then
+                    wrappedRow [ width fill, spacing 8 ]
+                        (List.map
+                            (\spot -> Ui.choice (spot == shownSpot) (Viewed spot) (Target.describe spot))
+                            (spots record)
                         )
-                        Target.faces
-                    )
 
-            else
-                none
+                else
+                    none
+
+        setup =
+            case open.setup of
+                Just typed ->
+                    if done then
+                        none
+
+                    else
+                        setupCard open record typed
+
+                Nothing ->
+                    none
 
         panel =
             [ if record.finished then
@@ -1029,27 +1155,92 @@ roundPage screen model open record =
     if wide then
         column [ centerX, spacing 12 ]
             [ header
-            , facePicker
+            , aboveTarget
             , row [ paddingXY 12 0, spacing 24 ]
                 [ el [ alignTop ] target
-                , column [ width (px panelWidth), alignTop, spacing 12 ] panel
+                , column [ width (px panelWidth), alignTop, spacing 12 ] (setup :: panel)
                 ]
             ]
 
     else
         column [ width fill, spacing 12 ]
             [ header
-            , facePicker
+            , aboveTarget
+            , el [ width (fill |> maximum 560), centerX, paddingXY 12 0 ] setup
             , el [ centerX ] target
             , column [ width (fill |> maximum 560), centerX, paddingXY 12 0, spacing 12 ] panel
             ]
 
 
+{-| To change what the end on the target is shot on. A prescribed round only
+leaves the distance, if anything.
+-}
+setupCard : OpenRound -> Record -> DistanceField.Model -> Element Msg
+setupCard open record typed =
+    let
+        rules =
+            open.rules
+
+        others =
+            Dict.filter (\endNumber end -> Rounds.distanceIsOpen record.kind endNumber && end.rules.distance /= rules.distance) record.scorecard
+    in
+    Ui.card [ spacing 16 ]
+        [ if record.kind == Free then
+            Ui.option "Target"
+                (List.map
+                    (\face -> Ui.choice (rules.face == face) (ChoseRules { rules | face = face }) (Target.faceName face))
+                    Target.faces
+                )
+
+          else
+            none
+        , DistanceField.view TypedDistance typed
+        , if record.kind == Free then
+            Ui.xLineOption ChoseRules rules
+
+          else
+            none
+        , if open.editing == Nothing then
+            Ui.muted "This is used for the current end and the ones after it."
+
+          else
+            Ui.muted "This is used only for the end you are editing."
+        , case ( open.editing, rules.distance, Dict.isEmpty others ) of
+            ( Nothing, Just distance, False ) ->
+                Ui.button (UsedDistanceForAll distance) ("Use " ++ Distance.toString distance ++ " for earlier ends too")
+
+            _ ->
+                none
+        ]
+
+
+spotOf : Rules -> Spot
+spotOf { face, distance } =
+    { face = face, distance = distance }
+
+
+{-| What the saved ends were shot on, each only once.
+-}
+spots : Record -> List Spot
+spots record =
+    Dict.values record.scorecard
+        |> List.map (.rules >> spotOf)
+        |> List.foldl
+            (\spot found ->
+                if List.member spot found then
+                    found
+
+                else
+                    found ++ [ spot ]
+            )
+            []
+
+
 {-| Where the arrows of all ends on this target landed.
 -}
-shotArrows face record =
+shotArrows spot record =
     Dict.values record.scorecard
-        |> List.filter (\end -> end.rules.face == face)
+        |> List.filter (\end -> spotOf end.rules == spot)
         |> List.concatMap .entries
         |> List.filterMap .pos
         |> List.map (Arrow.defaultArrow >> Arrow.arrow [] False)
@@ -1104,7 +1295,7 @@ currentEndCard open record =
                     "End " ++ String.fromInt (Dict.size record.scorecard + 1)
 
                 ( Nothing, Prescribed format ) ->
-                    "End " ++ String.fromInt (Dict.size record.scorecard + 1) ++ " of " ++ String.fromInt format.ends
+                    "End " ++ String.fromInt (Dict.size record.scorecard + 1) ++ " of " ++ String.fromInt (Format.endCount format)
     in
     Ui.card
         (if open.editing == Nothing then
@@ -1127,11 +1318,6 @@ currentEndCard open record =
                 [ controls "Save changes"
                 , Ui.button CancelledEdit "Cancel"
                 ]
-        , if record.kind == Free then
-            Ui.xLineOption ChoseRules open.rules
-
-          else
-            none
         ]
 
 
@@ -1145,7 +1331,7 @@ scorecardCard screen open record =
             Scorecard.arrowCount record.scorecard
 
         mixed =
-            List.any (\end -> end.rules.face /= record.rules.face) (Dict.values record.scorecard)
+            List.length (spots record) > 1
 
         canEdit =
             not record.finished && open.editing == Nothing
@@ -1216,7 +1402,7 @@ endColumns attributes { number, scores, sum, running } =
 
 
 {-| Tapping an end opens it on the target, if it was saved with positions and no
-other end is open. In a round on `mixed` targets each end tells its own.
+other end is open. In a round with `mixed` targets or distances each end tells its own.
 -}
 endRow : Screen -> OpenRound -> Bool -> Bool -> Int -> End -> Int -> Element Msg
 endRow screen open mixed canEdit endNumber end running =
@@ -1239,7 +1425,7 @@ endRow screen open mixed canEdit endNumber end running =
                         [ wrappedRow [ width fill, spacing 3 ]
                             (List.map (.score >> Just >> Ui.scoreChip chipSize end.rules.face) end.entries)
                         , if mixed then
-                            Ui.muted (Target.faceName end.rules.face)
+                            Ui.muted (Target.describe end.rules)
 
                           else
                             none
@@ -1289,7 +1475,7 @@ roundControls model open record =
                     0
 
                 Prescribed format ->
-                    format.ends - Dict.size record.scorecard
+                    Format.endCount format - Dict.size record.scorecard
 
         concerns =
             [ if missingEnds > 0 then

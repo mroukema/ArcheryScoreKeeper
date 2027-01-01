@@ -23,7 +23,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx elm make src/Main.elm --optimize --output=_site/elm.js
-      - run: cp index.html style.css _site/
+      - run: cp index.html style.css bear-target-face.svg squirrel-target-face.svg _site/
       - run: sed "s/__VERSION__/$GITHUB_SHA/" sw.js > _site/sw.js
       - uses: actions/upload-pages-artifact@v5
         with:

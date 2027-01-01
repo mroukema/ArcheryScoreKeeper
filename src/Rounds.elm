@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, decode, empty, encode, fromLegacy, isComplete, merge, new, newestFirst)
+module Rounds exposing (Counts, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, arrowLimit, decode, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -6,7 +6,7 @@ format.
 -}
 
 import Dict exposing (Dict)
-import Format exposing (Format)
+import Format exposing (Format, Stage)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Scorecard exposing (End, Scorecard)
@@ -79,8 +79,8 @@ new now rules kind =
             Free ->
                 rules
 
-            Prescribed format ->
-                format.rules
+            Prescribed _ ->
+                nextRules kind 1 { rules | distance = Nothing }
     , currentEnd = []
     }
 
@@ -94,7 +94,53 @@ isComplete record =
             False
 
         Prescribed format ->
-            Dict.size record.scorecard >= format.ends
+            Dict.size record.scorecard >= Format.endCount format
+
+
+stageOf : Kind -> Int -> Maybe Stage
+stageOf kind endNumber =
+    case kind of
+        Free ->
+            Nothing
+
+        Prescribed format ->
+            Format.stageOf endNumber format
+
+
+{-| How many arrows an end must have, if that is prescribed.
+-}
+arrowLimit : Kind -> Int -> Maybe Int
+arrowLimit kind endNumber =
+    Maybe.map .arrows (stageOf kind endNumber)
+
+
+{-| Whether the distance of an end is up to the shooter.
+-}
+distanceIsOpen : Kind -> Int -> Bool
+distanceIsOpen kind endNumber =
+    case stageOf kind endNumber of
+        Just stage ->
+            stage.rules.distance == Nothing
+
+        Nothing ->
+            kind == Free
+
+
+{-| The rules of an end, given those of the end before it. What is not
+prescribed stays the same, but a prescribed distance does not carry over.
+-}
+nextRules : Kind -> Int -> Rules -> Rules
+nextRules kind endNumber previous =
+    case stageOf kind endNumber of
+        Just { rules } ->
+            if rules.distance == Nothing && distanceIsOpen kind (endNumber - 1) then
+                { rules | distance = previous.distance }
+
+            else
+                rules
+
+        Nothing ->
+            previous
 
 
 newestFirst : Store -> List Record
@@ -161,12 +207,13 @@ mergeById incoming existing =
 {-| To be raised when older versions of the app can no longer read the result.
 
 1.  Only rounds, each with one target and number of arrows for all its ends.
-2.  Free shoots and prescribed rounds.
+2.  Free shoots and prescribed rounds, with one target for all ends.
+3.  Distances, animal targets, and prescribed rounds in stages.
 
 -}
 formatVersion : Int
 formatVersion =
-    2
+    3
 
 
 appName : String
@@ -222,10 +269,17 @@ encodeCustomFormat { id, updated, format } =
 encodeFormat : Format -> Encode.Value
 encodeFormat format =
     Encode.object
-        (( "name", Encode.string format.name )
-            :: Scorecard.encodeRules format.rules
-            ++ [ ( "ends", Encode.int format.ends )
-               , ( "arrows", Encode.int format.arrows )
+        [ ( "name", Encode.string format.name )
+        , ( "stages", Encode.list encodeStage format.stages )
+        ]
+
+
+encodeStage : Stage -> Encode.Value
+encodeStage stage =
+    Encode.object
+        (Scorecard.encodeRules stage.rules
+            ++ [ ( "ends", Encode.int stage.ends )
+               , ( "arrows", Encode.int stage.arrows )
                ]
         )
 
@@ -257,13 +311,19 @@ decode json =
                 else if version == 1 then
                     read (Decode.map (\rounds -> Store rounds Dict.empty) (Decode.field "rounds" (byId version1Decoder)))
 
+                else if version == 2 then
+                    read (storeDecoder version2FormatDecoder)
+
                 else
-                    read
-                        (Decode.map2 Store
-                            (Decode.field "rounds" (byId recordDecoder))
-                            (Decode.field "formats" (byId customFormatDecoder))
-                        )
+                    read (storeDecoder formatDecoder)
             )
+
+
+storeDecoder : Decoder Format -> Decoder Store
+storeDecoder decodeFormat =
+    Decode.map2 Store
+        (Decode.field "rounds" (byId (recordDecoder decodeFormat)))
+        (Decode.field "formats" (byId (customFormatDecoder decodeFormat)))
 
 
 versionDecoder : Decoder Int
@@ -285,31 +345,45 @@ byId decoder =
         |> Decode.map (List.map (\item -> ( item.id, item )) >> Dict.fromList)
 
 
-recordDecoder : Decoder Record
-recordDecoder =
+recordDecoder : Decoder Format -> Decoder Record
+recordDecoder decodeFormat =
     Decode.map8 Record
         (Decode.field "id" idDecoder)
         (Decode.field "started" (Decode.nullable timeDecoder))
         (Decode.field "updated" timeDecoder)
         (Decode.field "finished" Decode.bool)
-        (Decode.field "format" (Decode.map (Maybe.withDefault Free) (Decode.nullable (Decode.map Prescribed formatDecoder))))
+        (Decode.field "format" (Decode.map (Maybe.withDefault Free) (Decode.nullable (Decode.map Prescribed decodeFormat))))
         (Decode.field "ends" Scorecard.decoder)
         (Decode.field "currentEnd" Scorecard.rulesDecoder)
         (Decode.at [ "currentEnd", "positions" ] Scorecard.positionsDecoder)
 
 
-customFormatDecoder : Decoder CustomFormat
-customFormatDecoder =
+customFormatDecoder : Decoder Format -> Decoder CustomFormat
+customFormatDecoder decodeFormat =
     Decode.map3 CustomFormat
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
-        (Decode.field "format" formatDecoder)
+        (Decode.field "format" decodeFormat)
 
 
 formatDecoder : Decoder Format
 formatDecoder =
-    Decode.map4 Format
+    Decode.map2 Format
         (Decode.field "name" Decode.string)
+        (Decode.field "stages" (Decode.list stageDecoder))
+        |> Decode.andThen
+            (\format ->
+                if Format.endCount format >= 1 && Format.endCount format <= Format.maxEnds then
+                    Decode.succeed format
+
+                else
+                    Decode.fail "Unexpected number of ends"
+            )
+
+
+stageDecoder : Decoder Stage
+stageDecoder =
+    Decode.map3 Stage
         Scorecard.rulesDecoder
         (Decode.field "ends" (upTo Format.maxEnds))
         (Decode.field "arrows" (upTo Format.maxArrows))
@@ -350,6 +424,15 @@ idDecoder =
 
 
 -- Earlier versions
+
+
+{-| In version 2 a format was a single stage.
+-}
+version2FormatDecoder : Decoder Format
+version2FormatDecoder =
+    Decode.map2 (\name stage -> Format name [ stage ])
+        (Decode.field "name" Decode.string)
+        stageDecoder
 
 
 {-| Rounds of version 1 had no required number of ends, so they are free shoots.
