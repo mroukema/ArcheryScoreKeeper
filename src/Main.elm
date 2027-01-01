@@ -11,6 +11,9 @@ import Element.Font as Font
 import Element.Input as Input
 import Html exposing (Html)
 import Html.Attributes as HtmlAttr
+import Json.Decode as Decode
+import Json.Encode as Encode
+import Ports
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
 import Target exposing (fieldTargetElement, tenRingTargetElement)
@@ -21,7 +24,7 @@ import Task
 -- Init
 
 
-main : Program () Model Msg
+main : Program (Maybe String) Model Msg
 main =
     Browser.element
         { init = init
@@ -31,9 +34,11 @@ main =
         }
 
 
-init : () -> ( Model, Cmd Msg )
-init _ =
-    ( initialModel, getViewport )
+{-| The flags are the scorecard JSON from the last visit, if there is any.
+-}
+init : Maybe String -> ( Model, Cmd Msg )
+init savedScorecard =
+    ( { initialModel | scorecard = loadScorecard savedScorecard }, getViewport )
 
 
 
@@ -46,12 +51,16 @@ type Msg
     | ViewportResult Dom.Viewport
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
+    | AskedNewRound
+    | CancelledNewRound
+    | ConfirmedNewRound
 
 
 type alias Model =
     { viewport : Maybe Dom.Viewport
     , currentEnd : CurrentEnd.Model
     , scorecard : Scorecard
+    , confirmingNewRound : Bool
     }
 
 
@@ -61,6 +70,7 @@ initialModel =
         Nothing
         (CurrentEnd.init arrowsPerEnd)
         Dict.empty
+        False
 
 
 arrowsPerEnd : Int
@@ -104,15 +114,30 @@ update msg model =
         FinishedEnd ->
             case CurrentEnd.scores model.currentEnd of
                 Just scores ->
+                    let
+                        scorecard =
+                            addEnd scores model.scorecard
+                    in
                     ( { model
-                        | scorecard = addEnd scores model.scorecard
+                        | scorecard = scorecard
                         , currentEnd = CurrentEnd.init arrowsPerEnd
                       }
-                    , Cmd.none
+                    , saveScorecard scorecard
                     )
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        AskedNewRound ->
+            ( { model | confirmingNewRound = True }, Cmd.none )
+
+        CancelledNewRound ->
+            ( { model | confirmingNewRound = False }, Cmd.none )
+
+        ConfirmedNewRound ->
+            ( { initialModel | viewport = model.viewport }
+            , saveScorecard initialModel.scorecard
+            )
 
         NoOp ->
             ( model, Cmd.none )
@@ -146,6 +171,42 @@ endFromScores scores =
 
 
 
+-- Saving
+
+
+saveScorecard : Scorecard -> Cmd msg
+saveScorecard scorecard =
+    let
+        encodeScore score =
+            Encode.object
+                [ ( "label", Encode.string score.label )
+                , ( "value", Encode.int score.value )
+                ]
+    in
+    Dict.values scorecard
+        |> Encode.list (Dict.values >> Encode.list encodeScore)
+        |> Encode.encode 0
+        |> Ports.saveScorecard
+
+
+{-| Missing or unreadable data gives an empty scorecard.
+-}
+loadScorecard : Maybe String -> Scorecard
+loadScorecard saved =
+    let
+        scoreDecoder =
+            Decode.map2 Score
+                (Decode.field "label" Decode.string)
+                (Decode.field "value" Decode.int)
+    in
+    saved
+        |> Maybe.withDefault "[]"
+        |> Decode.decodeString (Decode.list (Decode.list scoreDecoder))
+        |> Result.withDefault []
+        |> List.foldl addEnd Dict.empty
+
+
+
 -- Subscriptions
 
 
@@ -168,6 +229,7 @@ view model =
             , finishEndButton model.currentEnd
             , Element.el [ Element.spacing 12 ] <| text "Scorecard"
             , targetScorecard model.scorecard
+            , newRoundControls model
             , fieldTargetElement model []
             ])
 
@@ -176,16 +238,37 @@ finishEndButton : CurrentEnd.Model -> Element Msg
 finishEndButton currentEnd =
     case CurrentEnd.scores currentEnd of
         Just _ ->
-            Input.button
-                [ Background.color <| rgba255 180 212 212 0.7
-                , Element.padding 12
-                ]
-                { onPress = Just FinishedEnd
-                , label = text "Save End"
-                }
+            button FinishedEnd "Save End"
 
         Nothing ->
             Element.none
+
+
+newRoundControls : Model -> Element Msg
+newRoundControls model =
+    if Dict.isEmpty model.scorecard then
+        Element.none
+
+    else if model.confirmingNewRound then
+        Element.row [ Element.spacing 12 ]
+            [ text "Clear this scorecard?"
+            , button ConfirmedNewRound "Clear"
+            , button CancelledNewRound "Cancel"
+            ]
+
+    else
+        button AskedNewRound "New Round"
+
+
+button : Msg -> String -> Element Msg
+button msg label =
+    Input.button
+        [ Background.color <| rgba255 180 212 212 0.7
+        , Element.padding 12
+        ]
+        { onPress = Just msg
+        , label = text label
+        }
 
 
 targetScorecard : Scorecard -> Element msg
