@@ -1,4 +1,4 @@
-module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
+module Target exposing (Face(..), Rules, defaultRules, distance, elementId, faceName, faces, maxScore, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
 
 import String exposing (fromFloat, fromInt)
 import Svg exposing (svg, Attribute, Svg)
@@ -16,32 +16,49 @@ type Face
     | Field
 
 
-{-| What a round is shot on, and how many arrows an end has. With `innerX` an arrow touching the X line scores
+{-| What an end is shot on. With `innerX` an arrow touching the X line scores
 down, so only arrows completely inside it are an X. Otherwise it scores up.
 -}
-type alias Round =
+type alias Rules =
     { face : Face
     , innerX : Bool
-    , arrows : Int
     }
 
 
-defaultRound : Round
-defaultRound =
+defaultRules : Rules
+defaultRules =
     { face = TenRing
     , innerX = True
-    , arrows = 3
     }
 
 
-arrowChoices : List Int
-arrowChoices =
-    [ 3, 4, 5, 6 ]
+faces : List Face
+faces =
+    [ TenRing, Field ]
 
 
-scoreArrow : Round -> ArrowSpec -> Shot
-scoreArrow round =
-    scorePos { defaultScoringOptions | innerXs = round.innerX } (targetFor round.face).spec
+faceName : Face -> String
+faceName face =
+    case face of
+        TenRing ->
+            "Ten ring"
+
+        Field ->
+            "Field"
+
+
+{-| The most one arrow can score.
+-}
+maxScore : Face -> Int
+maxScore face =
+    List.map (.score >> .value) (targetFor face).spec
+        |> List.maximum
+        |> Maybe.withDefault 0
+
+
+scoreArrow : Rules -> ArrowSpec -> Shot
+scoreArrow rules =
+    scorePos { defaultScoringOptions | innerXs = rules.innerX } (targetFor rules.face).spec
 
 
 viewBoxToAttributeString : ViewBox -> String

@@ -5,18 +5,20 @@ import Browser
 import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
 import CurrentEnd
-import Dict
+import Dict exposing (Dict)
 import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, link, maximum, mouseOver, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
+import Format exposing (Format)
+import FormatForm
 import Html exposing (Html)
 import Ports
-import Rounds exposing (Record, Rounds)
+import Rounds exposing (CustomFormat, Kind(..), Record, Store)
 import Scorecard exposing (End)
-import Target exposing (Face(..), Round)
+import Target exposing (Rules)
 import Task
 import Time exposing (Posix)
 import Ui
@@ -57,9 +59,8 @@ init flags =
             { viewport = Nothing
             , now = now
             , zone = Time.utc
-            , rounds = Dict.empty
+            , store = Rounds.empty
             , page = Home
-            , settings = Target.defaultRound
             , confirming = Nothing
             , imported = Nothing
             , unreadable = Nothing
@@ -68,8 +69,8 @@ init flags =
 
         ( model, cmd ) =
             case ( Maybe.map Rounds.decode flags.saved, flags.saved ) of
-                ( Just (Ok rounds), _ ) ->
-                    ( { empty | rounds = rounds }, Cmd.none )
+                ( Just (Ok store), _ ) ->
+                    ( { empty | store = store }, Cmd.none )
 
                 ( Just (Err _), Just saved ) ->
                     ( { empty | unreadable = Just saved }, Ports.keepUnreadable saved )
@@ -81,14 +82,8 @@ init flags =
 
                         Nothing ->
                             ( empty, Cmd.none )
-
-        settings =
-            Rounds.newestFirst model.rounds
-                |> List.head
-                |> Maybe.map .round
-                |> Maybe.withDefault Target.defaultRound
     in
-    ( openPage flags.page { model | settings = settings }
+    ( openPage flags.page model
     , Cmd.batch [ cmd, getViewport, Task.perform GotZone Time.here ]
     )
 
@@ -106,9 +101,14 @@ type Msg
     | PageChanged String
     | RoundsChanged String
     | SaveFailed
-    | ChoseSettings Round
-    | StartedRound
-    | CreatedRound Posix
+    | StartedRound Kind
+    | CreatedRound Kind Posix
+    | FormMsg FormatForm.Msg
+    | SavedFormat Format
+    | CreatedFormat Format Posix
+    | DeletedFormat
+    | ChoseRules Rules
+    | RemovedArrow
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
     | OpenedEnd Int
@@ -124,16 +124,15 @@ type Msg
     | PickedFile String
 
 
-{-| `settings` are for the next new round. `unreadable` is what was stored, if
+{-| `unreadable` is what was stored, if
 the app could not read it.
 -}
 type alias Model =
     { viewport : Maybe Dom.Viewport
     , now : Posix
     , zone : Time.Zone
-    , rounds : Rounds
+    , store : Store
     , page : Page
-    , settings : Round
     , confirming : Maybe Question
     , imported : Maybe String
     , unreadable : Maybe String
@@ -144,36 +143,63 @@ type alias Model =
 type Page
     = Home
     | NewRound
+    | BuildPage Draft
     | RoundPage OpenRound
 
 
+{-| A prescribed round being made, or changed if it has an id.
+-}
+type alias Draft =
+    { id : Maybe String
+    , form : FormatForm.Model
+    }
+
+
+{-| `rules` are those of the end on the target.
+-}
 type alias OpenRound =
     { id : String
+    , rules : Rules
     , currentEnd : CurrentEnd.Model
     , editing : Maybe Editing
     }
 
 
 {-| While a saved end is open on the target, the end that was being shot waits
-in `resume`.
+in `resume`, with its rules.
 -}
 type alias Editing =
     { endNumber : Int
     , resume : CurrentEnd.Model
+    , resumeRules : Rules
     }
 
 
 type Question
     = FinishRound
     | DeleteRound
+    | DeleteFormat
 
 
 openRound : Record -> OpenRound
 openRound record =
     { id = record.id
-    , currentEnd = CurrentEnd.fromPositions record.round record.round.arrows record.currentEnd
+    , rules = record.rules
+    , currentEnd = CurrentEnd.fromPositions record.rules (arrowLimit record.kind) record.currentEnd
     , editing = Nothing
     }
+
+
+{-| How many arrows every end must have, if that is prescribed.
+-}
+arrowLimit : Kind -> Maybe Int
+arrowLimit kind =
+    case kind of
+        Free ->
+            Nothing
+
+        Prescribed format ->
+            Just format.arrows
 
 
 {-| The round on the page, if there is one.
@@ -182,7 +208,7 @@ currentRound : Model -> Maybe ( OpenRound, Record )
 currentRound model =
     case model.page of
         RoundPage open ->
-            Dict.get open.id model.rounds |> Maybe.map (Tuple.pair open)
+            Dict.get open.id model.store.rounds |> Maybe.map (Tuple.pair open)
 
         _ ->
             Nothing
@@ -207,7 +233,17 @@ newRoundUrl =
     "#new"
 
 
-{-| An unknown address, or that of a deleted round, goes to the home page.
+buildUrl : String
+buildUrl =
+    "#build"
+
+
+editUrl : String -> String
+editUrl id =
+    buildUrl ++ "/" ++ id
+
+
+{-| An unknown address, or that of something deleted, goes to the home page.
 -}
 openPage : String -> Model -> Model
 openPage url model =
@@ -216,8 +252,16 @@ openPage url model =
             if url == newRoundUrl then
                 NewRound
 
+            else if url == buildUrl then
+                BuildPage { id = Nothing, form = FormatForm.blank }
+
+            else if String.startsWith (editUrl "") url then
+                Dict.get (String.dropLeft (String.length (editUrl "")) url) model.store.formats
+                    |> Maybe.map (\{ id, format } -> BuildPage { id = Just id, form = FormatForm.fromFormat format })
+                    |> Maybe.withDefault Home
+
             else if String.startsWith roundPrefix url then
-                Dict.get (String.dropLeft (String.length roundPrefix) url) model.rounds
+                Dict.get (String.dropLeft (String.length roundPrefix) url) model.store.rounds
                     |> Maybe.map (openRound >> RoundPage)
                     |> Maybe.withDefault Home
 
@@ -251,14 +295,14 @@ update msg model =
 
         RoundsChanged json ->
             case Rounds.decode json of
-                Ok rounds ->
+                Ok store ->
                     let
                         changed =
-                            { model | rounds = rounds }
+                            { model | store = store }
                     in
                     ( case model.page of
                         RoundPage { id } ->
-                            if Dict.get id rounds == Dict.get id model.rounds then
+                            if Dict.get id store.rounds == Dict.get id model.store.rounds then
                                 changed
 
                             else
@@ -275,18 +319,15 @@ update msg model =
         SaveFailed ->
             ( { model | saveFailed = True }, Cmd.none )
 
-        ChoseSettings settings ->
-            ( { model | settings = settings }, Cmd.none )
+        StartedRound kind ->
+            ( model, Task.perform (CreatedRound kind) Time.now )
 
-        StartedRound ->
-            ( model, Task.perform CreatedRound Time.now )
-
-        CreatedRound now ->
+        CreatedRound kind now ->
             -- A double tap should not start two rounds.
             if model.page == NewRound then
                 let
                     record =
-                        Rounds.new now model.settings
+                        Rounds.new now (lastFreeRules model.store) kind
 
                     ( saved, cmd ) =
                         saveRecord record { model | now = now }
@@ -298,30 +339,63 @@ update msg model =
             else
                 ( model, Cmd.none )
 
+        FormMsg formMsg ->
+            case model.page of
+                BuildPage draft ->
+                    ( { model | page = BuildPage { draft | form = FormatForm.update formMsg draft.form } }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SavedFormat format ->
+            ( model, Task.perform (CreatedFormat format) Time.now )
+
+        CreatedFormat format now ->
+            case model.page of
+                BuildPage { id } ->
+                    let
+                        custom =
+                            { id = Maybe.withDefault (String.fromInt (Time.posixToMillis now)) id
+                            , updated = now
+                            , format = format
+                            }
+                    in
+                    saveFormats (Dict.insert custom.id custom model.store.formats) model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedFormat ->
+            case model.page of
+                BuildPage { id } ->
+                    saveFormats (Dict.remove (Maybe.withDefault "" id) model.store.formats) model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        ChoseRules rules ->
+            withRound model <|
+                \open record ->
+                    if record.kind == Free then
+                        saveCurrentEnd { open | rules = rules, currentEnd = CurrentEnd.rescore rules open.currentEnd } record model
+
+                    else
+                        ( model, Cmd.none )
+
+        RemovedArrow ->
+            withRound model <|
+                \open record ->
+                    saveCurrentEnd { open | currentEnd = CurrentEnd.removeArrow open.rules open.currentEnd } record model
+
         CurrentEndMsg currentEndMsg ->
             withRound model <|
                 \open record ->
                     let
                         ( currentEnd, cmd ) =
-                            CurrentEnd.update record.round currentEndMsg open.currentEnd
+                            CurrentEnd.update open.rules currentEndMsg open.currentEnd
 
-                        placed =
-                            CurrentEnd.positions currentEnd
-
-                        changed =
-                            { model | page = RoundPage { open | currentEnd = currentEnd } }
-
-                        -- Changes to an open saved end are not stored until they are saved.
                         ( saved, saveCmd ) =
-                            if
-                                (open.editing == Nothing)
-                                    && not (CurrentEnd.isDragging currentEnd)
-                                    && (placed /= record.currentEnd)
-                            then
-                                saveRecord { record | currentEnd = placed } changed
-
-                            else
-                                ( changed, Cmd.none )
+                            saveCurrentEnd { open | currentEnd = currentEnd } record model
                     in
                     ( saved, Cmd.batch [ saveCmd, Cmd.map CurrentEndMsg cmd ] )
 
@@ -329,16 +403,17 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( CurrentEnd.finished open.currentEnd, open.editing ) of
-                        ( Just shots, Just { endNumber, resume } ) ->
+                        ( Just shots, Just { endNumber, resume, resumeRules } ) ->
                             saveRecord
-                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots shots) record.scorecard }
-                                { model | page = RoundPage { open | currentEnd = resume, editing = Nothing } }
+                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules shots) record.scorecard }
+                                { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing } }
 
                         ( Just shots, Nothing ) ->
                             let
                                 added =
                                     { record
-                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots shots) record.scorecard
+                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules shots) record.scorecard
+                                        , rules = open.rules
                                         , currentEnd = []
                                     }
                             in
@@ -350,15 +425,16 @@ update msg model =
         OpenedEnd endNumber ->
             withRound model <|
                 \open record ->
-                    case ( Dict.get endNumber record.scorecard |> Maybe.andThen Scorecard.positions, open.editing ) of
-                        ( Just positions, Nothing ) ->
+                    case ( savedEnd endNumber record, open.editing ) of
+                        ( Just ( rules, positions ), Nothing ) ->
                             ( { model
                                 | confirming = Nothing
                                 , page =
                                     RoundPage
                                         { open
-                                            | currentEnd = CurrentEnd.fromPositions record.round (List.length positions) positions
-                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd }
+                                            | rules = rules
+                                            , currentEnd = CurrentEnd.fromPositions rules (arrowLimit record.kind) positions
+                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules }
                                         }
                               }
                             , scrollToTop
@@ -371,8 +447,8 @@ update msg model =
             withRound model <|
                 \open _ ->
                     case open.editing of
-                        Just { resume } ->
-                            ( { model | page = RoundPage { open | currentEnd = resume, editing = Nothing } }, Cmd.none )
+                        Just { resume, resumeRules } ->
+                            ( { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing } }, Cmd.none )
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -402,14 +478,14 @@ update msg model =
         DeletedRound ->
             withRound model <|
                 \_ record ->
-                    saveRounds (Dict.remove record.id model.rounds) { model | page = Home, confirming = Nothing }
+                    saveRounds (Dict.remove record.id model.store.rounds) { model | page = Home, confirming = Nothing }
                         |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Ports.replacePage "#" ])
 
         Exported ->
             ( model
             , Ports.download
                 { name = "archery-rounds-" ++ fileDate model.zone model.now ++ ".json"
-                , contents = Rounds.encode model.rounds
+                , contents = Rounds.encode model.store
                 }
             )
 
@@ -431,9 +507,9 @@ update msg model =
                 Ok incoming ->
                     let
                         merged =
-                            Rounds.merge incoming model.rounds
+                            Rounds.merge incoming model.store
                     in
-                    saveRounds merged.rounds { model | imported = Just (describeImport merged) }
+                    saveStore merged.store { model | imported = Just (describeImport merged) }
 
                 Err Rounds.NewerVersion ->
                     ( { model | imported = Just "That file was made by a newer version of this app. Close and reopen the app to update it, then import again." }, Cmd.none )
@@ -458,6 +534,24 @@ withRound model change =
             ( model, Cmd.none )
 
 
+{-| The rules and arrows of a saved end, if it can be changed.
+-}
+savedEnd endNumber record =
+    Dict.get endNumber record.scorecard
+        |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.positions end))
+
+
+{-| What the last free shoot was shot on, to start the next one with.
+-}
+lastFreeRules : Store -> Rules
+lastFreeRules store =
+    Rounds.newestFirst store
+        |> List.filter (\record -> record.kind == Free)
+        |> List.head
+        |> Maybe.map .rules
+        |> Maybe.withDefault Target.defaultRules
+
+
 getViewport : Cmd Msg
 getViewport =
     Task.perform ViewportResult Dom.getViewport
@@ -469,21 +563,24 @@ scrollToTop =
 
 
 describeImport : Rounds.Merged -> String
-describeImport { added, updated, unchanged } =
+describeImport merged =
     let
-        parts =
+        describe noun { added, updated, unchanged } =
             List.filterMap
                 (\( count, what ) ->
                     if count > 0 then
-                        Just (plural count "round" ++ " " ++ what)
+                        Just (plural count noun ++ " " ++ what)
 
                     else
                         Nothing
                 )
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
+
+        parts =
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats
     in
     if List.isEmpty parts then
-        "There are no rounds in that file."
+        "There is nothing in that file."
 
     else
         "Import done: " ++ String.join ", " parts ++ "."
@@ -493,14 +590,54 @@ describeImport { added, updated, unchanged } =
 -- Saving
 
 
+{-| Show the changed end, and store it unless it is still being dragged. Changes
+to an open saved end are not stored until they are saved.
+-}
+saveCurrentEnd : OpenRound -> Record -> Model -> ( Model, Cmd Msg )
+saveCurrentEnd open record model =
+    let
+        changed =
+            { record | rules = open.rules, currentEnd = CurrentEnd.positions open.currentEnd }
+
+        shown =
+            { model | page = RoundPage open }
+    in
+    if open.editing == Nothing && not (CurrentEnd.isDragging open.currentEnd) && changed /= record then
+        saveRecord changed shown
+
+    else
+        ( shown, Cmd.none )
+
+
 saveRecord : Record -> Model -> ( Model, Cmd Msg )
 saveRecord record model =
-    saveRounds (Dict.insert record.id { record | updated = model.now } model.rounds) model
+    saveRounds (Dict.insert record.id { record | updated = model.now } model.store.rounds) model
 
 
-saveRounds : Rounds -> Model -> ( Model, Cmd Msg )
+saveRounds : Dict String Record -> Model -> ( Model, Cmd Msg )
 saveRounds rounds model =
-    ( { model | rounds = rounds, saveFailed = False }, Ports.saveRounds (Rounds.encode rounds) )
+    let
+        store =
+            model.store
+    in
+    saveStore { store | rounds = rounds } model
+
+
+{-| Then go back to where a round is started.
+-}
+saveFormats : Dict String CustomFormat -> Model -> ( Model, Cmd Msg )
+saveFormats formats model =
+    let
+        store =
+            model.store
+    in
+    saveStore { store | formats = formats } { model | page = NewRound, confirming = Nothing }
+        |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Ports.replacePage newRoundUrl ])
+
+
+saveStore : Store -> Model -> ( Model, Cmd Msg )
+saveStore store model =
+    ( { model | store = store, saveFailed = False }, Ports.saveRounds (Rounds.encode store) )
 
 
 
@@ -554,6 +691,9 @@ view model =
                     ( NewRound, _ ) ->
                         newRoundPage model
 
+                    ( BuildPage draft, _ ) ->
+                        buildPage model draft
+
                     _ ->
                         homePage model
 
@@ -581,10 +721,10 @@ saveWarning model =
         none
 
 
-backLink : Element Msg
-backLink =
+backLink : String -> String -> Element Msg
+backLink url name =
     link [ paddingXY 0 12, Font.color Ui.colors.accent, mouseOver [ Font.color Ui.colors.accentDark ] ]
-        { url = "#", label = text "‹ Home" }
+        { url = url, label = text ("‹ " ++ name) }
 
 
 title : String -> Element msg
@@ -600,7 +740,7 @@ homePage : Model -> Element Msg
 homePage model =
     let
         ( finished, unfinished ) =
-            List.partition .finished (Rounds.newestFirst model.rounds)
+            List.partition .finished (Rounds.newestFirst model.store)
     in
     narrowPage
         [ el [ paddingXY 0 12 ] (title "Archery Score Keeper")
@@ -643,7 +783,7 @@ dataCard model =
         [ Ui.heading "Your data"
         , Ui.muted "Rounds are stored only in this browser. Export them to keep a backup or move them to another device. Importing adds to the rounds here and never removes any."
         , wrappedRow [ spacing 8 ]
-            [ if Dict.isEmpty model.rounds then
+            [ if model.store == Rounds.empty then
                 none
 
               else
@@ -680,15 +820,15 @@ roundLink zone record =
         , label =
             row [ width fill, spacing 12 ]
                 [ column [ width fill, spacing 6 ]
-                    [ paragraph [ Font.semiBold ] [ text (roundName zone record) ]
-                    , Ui.muted
-                        (faceName record.round.face
-                            ++ ", "
-                            ++ plural (Dict.size record.scorecard) "end"
-                            ++ " of "
-                            ++ String.fromInt record.round.arrows
-                            ++ " arrows"
-                        )
+                    [ paragraph [ Font.semiBold ] [ text (roundName record) ]
+                    , Ui.muted (startedAt zone record)
+                    , Ui.muted <|
+                        case record.kind of
+                            Free ->
+                                plural (Dict.size record.scorecard) "end" ++ ", " ++ plural (Scorecard.arrowCount record.scorecard) "arrow"
+
+                            Prescribed format ->
+                                String.fromInt (Dict.size record.scorecard) ++ " of " ++ plural format.ends "end"
                     ]
                 , column [ alignRight, spacing 6 ]
                     [ el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ]
@@ -705,33 +845,90 @@ roundLink zone record =
 
 
 newRoundPage : Model -> Element Msg
-newRoundPage { settings } =
+newRoundPage model =
     let
-        option name choices =
-            column [ width fill, spacing 8 ]
-                [ el [ Font.semiBold ] (text name)
-                , wrappedRow [ spacing 8 ] choices
-                ]
+        custom =
+            Dict.values model.store.formats
+                |> List.sortBy (.format >> .name >> String.toLower)
     in
     narrowPage
-        [ backLink
+        [ backLink "#" "Home"
         , title "New round"
-        , Ui.card [ spacing 20 ]
-            [ option "Target"
-                [ Ui.choice (settings.face == TenRing) (ChoseSettings { settings | face = TenRing }) (faceName TenRing)
-                , Ui.choice (settings.face == Field) (ChoseSettings { settings | face = Field }) (faceName Field)
-                ]
-            , option "Arrows per end"
-                (List.map
-                    (\arrows -> Ui.choice (settings.arrows == arrows) (ChoseSettings { settings | arrows = arrows }) (String.fromInt arrows))
-                    Target.arrowChoices
-                )
-            , option "An arrow touching the X line"
-                [ Ui.choice (not settings.innerX) (ChoseSettings { settings | innerX = False }) "Scores up"
-                , Ui.choice settings.innerX (ChoseSettings { settings | innerX = True }) "Scores down"
-                ]
+        , Ui.card []
+            [ Ui.heading "Free shoot"
+            , Ui.muted "Any number of ends, with as many arrows as you like. You can change target between ends."
+            , Ui.primaryButton (StartedRound Free) "Start free shoot"
             ]
-        , Ui.primaryButton StartedRound "Start round"
+        , Ui.card [ padding 0, spacing 0, Element.clip ]
+            (column [ width fill, padding 12, spacing 12 ]
+                [ Ui.heading "Your prescribed rounds"
+                , if List.isEmpty custom then
+                    Ui.muted "Set the target, ends and arrows of a round once, then start it from here."
+
+                  else
+                    none
+                , Ui.linkButton buildUrl "Create a prescribed round"
+                ]
+                :: List.map (\{ id, format } -> formatRow (Just id) format) custom
+            )
+        , Ui.card [ padding 0, spacing 0, Element.clip ]
+            (el [ padding 12 ] (Ui.heading "Standard rounds")
+                :: List.map (formatRow Nothing) Format.builtIn
+            )
+        ]
+
+
+{-| The user's own have an id, and can be changed.
+-}
+formatRow : Maybe String -> Format -> Element Msg
+formatRow customId format =
+    row
+        [ width fill
+        , padding 12
+        , spacing 12
+        , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+        , Border.color Ui.colors.line
+        ]
+        [ column [ width fill, spacing 6 ]
+            [ paragraph [ Font.semiBold ] [ text format.name ]
+            , Ui.muted (Format.describe format)
+            ]
+        , case customId of
+            Just id ->
+                link [ padding 12, Font.color Ui.colors.accent, Region.description ("Edit " ++ format.name) ]
+                    { url = editUrl id, label = text "Edit" }
+
+            Nothing ->
+                none
+        , Ui.labelledButton ("Start " ++ format.name) (StartedRound (Prescribed format)) "Start"
+        ]
+
+
+buildPage : Model -> Draft -> Element Msg
+buildPage model draft =
+    narrowPage
+        [ backLink newRoundUrl "New round"
+        , title <|
+            if draft.id == Nothing then
+                "Create a prescribed round"
+
+            else
+                "Edit prescribed round"
+        , Element.map FormMsg (FormatForm.view draft.form)
+        , case FormatForm.toFormat draft.form of
+            Just format ->
+                Ui.primaryButton (SavedFormat format) "Save prescribed round"
+
+            Nothing ->
+                none
+        , if draft.id == Nothing then
+            none
+
+          else if model.confirming == Just DeleteFormat then
+            questionCard "Delete this prescribed round? Rounds you already shot with it are kept." DeletedFormat "Delete"
+
+          else
+            Ui.dangerButton (Asked DeleteFormat) "Delete prescribed round"
         ]
 
 
@@ -751,7 +948,11 @@ roundPage screen model open record =
             400
 
         headerHeight =
-            100
+            if record.kind == Free && not record.finished then
+                160
+
+            else
+                100
 
         targetSize =
             if wide then
@@ -760,25 +961,64 @@ roundPage screen model open record =
             else
                 min screen.width screen.height
 
+        done =
+            open.editing == Nothing && (record.finished || Rounds.isComplete record)
+
         header =
             column [ width fill, paddingXY 12 0, spacing 4 ]
                 [ saveWarning model
-                , backLink
-                , title (roundName model.zone record)
-                , Ui.muted (describeRound record.round)
+                , backLink "#" "Home"
+                , title (roundName record)
+                , Ui.muted <|
+                    case record.kind of
+                        Free ->
+                            startedAt model.zone record
+
+                        Prescribed format ->
+                            startedAt model.zone record ++ "  ·  " ++ Format.describe format
                 ]
 
         target =
-            if record.finished then
-                Target.targetElement targetSize record.round.face (shotArrows record)
+            if done then
+                Target.targetElement targetSize shownFace (shotArrows shownFace record)
 
             else
-                Target.targetElement targetSize record.round.face (CurrentEnd.overlay record.round open.currentEnd)
+                Target.targetElement targetSize open.rules.face (CurrentEnd.overlay open.rules open.currentEnd)
                     |> Element.map CurrentEndMsg
+
+        -- A free shoot can have arrows on several targets. Show the last one used.
+        shownFace =
+            List.reverse (Dict.values record.scorecard)
+                |> List.head
+                |> Maybe.map (.rules >> .face)
+                |> Maybe.withDefault record.rules.face
+
+        facePicker =
+            if record.kind == Free && not record.finished then
+                row [ spacing 8, paddingXY 12 0 ]
+                    (List.map
+                        (\face ->
+                            let
+                                rules =
+                                    open.rules
+                            in
+                            Ui.choice (rules.face == face) (ChoseRules { rules | face = face }) (Target.faceName face)
+                        )
+                        Target.faces
+                    )
+
+            else
+                none
 
         panel =
             [ if record.finished then
                 none
+
+              else if done then
+                Ui.card []
+                    [ Ui.heading "All ends are shot"
+                    , Ui.primaryButton FinishedRound "Finish round"
+                    ]
 
               else
                 currentEndCard open record
@@ -789,6 +1029,7 @@ roundPage screen model open record =
     if wide then
         column [ centerX, spacing 12 ]
             [ header
+            , facePicker
             , row [ paddingXY 12 0, spacing 24 ]
                 [ el [ alignTop ] target
                 , column [ width (px panelWidth), alignTop, spacing 12 ] panel
@@ -798,15 +1039,18 @@ roundPage screen model open record =
     else
         column [ width fill, spacing 12 ]
             [ header
+            , facePicker
             , el [ centerX ] target
             , column [ width (fill |> maximum 560), centerX, paddingXY 12 0, spacing 12 ] panel
             ]
 
 
-{-| Where the arrows of all ends landed.
+{-| Where the arrows of all ends on this target landed.
 -}
-shotArrows record =
-    List.concat (Dict.values record.scorecard)
+shotArrows face record =
+    Dict.values record.scorecard
+        |> List.filter (\end -> end.rules.face == face)
+        |> List.concatMap .entries
         |> List.filterMap .pos
         |> List.map (Arrow.defaultArrow >> Arrow.arrow [] False)
 
@@ -817,32 +1061,50 @@ currentEndCard open record =
         scores =
             CurrentEnd.scores open.currentEnd
 
+        placed =
+            List.length (CurrentEnd.positions open.currentEnd)
+
         missing =
             List.length (List.filter ((==) Nothing) scores)
 
+        canSave =
+            CurrentEnd.finished open.currentEnd /= Nothing
+
         hint =
-            el [ height (px 44), width fill ] <|
-                el [ centerY, Font.color Ui.colors.muted ] <|
-                    text ("Tap the target to place " ++ plural missing "arrow")
+            if record.kind == Free then
+                "Tap the target to place an arrow"
 
-        ( name, controls ) =
-            case open.editing of
-                Just { endNumber } ->
-                    ( "Editing end " ++ String.fromInt endNumber
-                    , row [ width fill, spacing 8 ]
-                        [ Ui.primaryButton FinishedEnd "Save changes"
-                        , Ui.button CancelledEdit "Cancel"
-                        ]
-                    )
+            else if placed == 0 then
+                "Tap the target to place " ++ plural missing "arrow"
 
-                Nothing ->
-                    ( "End " ++ String.fromInt (Dict.size record.scorecard + 1)
-                    , if missing == 0 then
-                        Ui.primaryButton FinishedEnd "Save end"
+            else
+                "Place " ++ String.fromInt missing ++ " more"
 
-                      else
-                        hint
-                    )
+        controls saveLabel =
+            row [ width fill, spacing 8 ]
+                [ if canSave then
+                    Ui.primaryButton FinishedEnd saveLabel
+
+                  else
+                    el [ height (px 44), width fill ] <|
+                        el [ centerY, Font.color Ui.colors.muted ] (text hint)
+                , if placed > 0 then
+                    Ui.button RemovedArrow "Remove arrow"
+
+                  else
+                    none
+                ]
+
+        name =
+            case ( open.editing, record.kind ) of
+                ( Just { endNumber }, _ ) ->
+                    "Editing end " ++ String.fromInt endNumber
+
+                ( Nothing, Free ) ->
+                    "End " ++ String.fromInt (Dict.size record.scorecard + 1)
+
+                ( Nothing, Prescribed format ) ->
+                    "End " ++ String.fromInt (Dict.size record.scorecard + 1) ++ " of " ++ String.fromInt format.ends
     in
     Ui.card
         (if open.editing == Nothing then
@@ -856,8 +1118,20 @@ currentEndCard open record =
             , el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ] <|
                 text (String.fromInt (List.sum (List.map (Maybe.map .value >> Maybe.withDefault 0) scores)))
             ]
-        , row [ spacing 6 ] (List.map (Ui.scoreChip 40 record.round.face) scores)
-        , controls
+        , wrappedRow [ width fill, spacing 6 ] (List.map (Ui.scoreChip 40 open.rules.face) scores)
+        , if open.editing == Nothing then
+            controls "Save end"
+
+          else
+            column [ width fill, spacing 8 ]
+                [ controls "Save changes"
+                , Ui.button CancelledEdit "Cancel"
+                ]
+        , if record.kind == Free then
+            Ui.xLineOption ChoseRules open.rules
+
+          else
+            none
         ]
 
 
@@ -870,6 +1144,9 @@ scorecardCard screen open record =
         arrows =
             Scorecard.arrowCount record.scorecard
 
+        mixed =
+            List.any (\end -> end.rules.face /= record.rules.face) (Dict.values record.scorecard)
+
         canEdit =
             not record.finished && open.editing == Nothing
 
@@ -880,7 +1157,7 @@ scorecardCard screen open record =
                         sum =
                             running + Scorecard.endTotal end
                     in
-                    ( sum, endRow screen open record canEdit endNumber end sum :: done )
+                    ( sum, endRow screen open mixed canEdit endNumber end sum :: done )
                 )
                 ( 0, [] )
                 record.scorecard
@@ -901,7 +1178,12 @@ scorecardCard screen open record =
                 [ el [ width fill, Element.paddingEach { top = 0, right = 12, bottom = 12, left = 12 } ] <|
                     Ui.muted <|
                         String.join "  ·  "
-                            [ String.fromInt (Scorecard.xCount record.scorecard) ++ " X"
+                            [ case record.kind of
+                                Free ->
+                                    String.fromInt (Scorecard.xCount record.scorecard) ++ " X"
+
+                                Prescribed format ->
+                                    "of " ++ String.fromInt (Format.maxScore format) ++ "  ·  " ++ String.fromInt (Scorecard.xCount record.scorecard) ++ " X"
                             , plural arrows "arrow"
                             , oneDecimal (toFloat total / toFloat arrows) ++ " average"
                             ]
@@ -934,10 +1216,10 @@ endColumns attributes { number, scores, sum, running } =
 
 
 {-| Tapping an end opens it on the target, if it was saved with positions and no
-other end is open.
+other end is open. In a round on `mixed` targets each end tells its own.
 -}
-endRow : Screen -> OpenRound -> Record -> Bool -> Int -> End -> Int -> Element Msg
-endRow screen open record canEdit endNumber end running =
+endRow : Screen -> OpenRound -> Bool -> Bool -> Int -> End -> Int -> Element Msg
+endRow screen open mixed canEdit endNumber end running =
     let
         isOpen =
             Maybe.map .endNumber open.editing == Just endNumber
@@ -952,7 +1234,16 @@ endRow screen open record canEdit endNumber end running =
         content =
             endColumns [ paddingXY 8 8 ]
                 { number = el [ Font.color Ui.colors.muted ] (text (String.fromInt endNumber))
-                , scores = row [ spacing 3 ] (List.map (.score >> Just >> Ui.scoreChip chipSize record.round.face) end)
+                , scores =
+                    column [ width fill, spacing 4 ]
+                        [ wrappedRow [ width fill, spacing 3 ]
+                            (List.map (.score >> Just >> Ui.scoreChip chipSize end.rules.face) end.entries)
+                        , if mixed then
+                            Ui.muted (Target.faceName end.rules.face)
+
+                          else
+                            none
+                        ]
                 , sum = text (String.fromInt (Scorecard.endTotal end))
                 , running = el [ Font.semiBold ] (text (String.fromInt running))
                 }
@@ -977,7 +1268,7 @@ endRow screen open record canEdit endNumber end running =
                         "Change end "
                             ++ String.fromInt endNumber
                             ++ ": "
-                            ++ String.join ", " (List.map (.score >> .label) end)
+                            ++ String.join ", " (List.map (.score >> .label) end.entries)
                    ]
             )
             { onPress = Just (OpenedEnd endNumber), label = content }
@@ -992,11 +1283,27 @@ roundControls model open record =
         loose =
             List.length record.currentEnd
 
-        question content msg label =
-            Ui.card []
-                [ paragraph [] [ text content ]
-                , row [ spacing 8 ] [ Ui.dangerButton msg label, Ui.button CancelledQuestion "Cancel" ]
-                ]
+        missingEnds =
+            case record.kind of
+                Free ->
+                    0
+
+                Prescribed format ->
+                    format.ends - Dict.size record.scorecard
+
+        concerns =
+            [ if missingEnds > 0 then
+                "There " ++ isOrAre missingEnds ++ plural missingEnds "end" ++ " still to shoot."
+
+              else
+                ""
+            , if loose > 0 then
+                "There " ++ isOrAre loose ++ plural loose "arrow" ++ " on the target not in a saved end, which will not count."
+
+              else
+                ""
+            ]
+                |> List.filter ((/=) "")
     in
     el [ width fill, Element.paddingEach { top = 0, right = 0, bottom = 24, left = 0 } ] <|
         case ( open.editing, model.confirming ) of
@@ -1004,15 +1311,15 @@ roundControls model open record =
                 none
 
             ( Nothing, Just DeleteRound ) ->
-                question "Delete this round? This cannot be undone." DeletedRound "Delete round"
+                questionCard "Delete this round? This cannot be undone." DeletedRound "Delete round"
 
             ( Nothing, Just FinishRound ) ->
-                question
-                    (plural loose "arrow" ++ " on the target not in a saved end will not count. Finish anyway?")
+                questionCard
+                    (String.join " " concerns ++ " Finish anyway?")
                     FinishedRound
                     "Finish round"
 
-            ( Nothing, Nothing ) ->
+            ( Nothing, _ ) ->
                 row [ spacing 8, width fill ]
                     [ if record.finished then
                         Ui.button ReopenedRound "Reopen round"
@@ -1020,7 +1327,10 @@ roundControls model open record =
                       else if Dict.isEmpty record.scorecard then
                         none
 
-                      else if loose > 0 then
+                      else if Rounds.isComplete record then
+                        none
+
+                      else if not (List.isEmpty concerns) then
                         Ui.button (Asked FinishRound) "Finish round"
 
                       else
@@ -1033,38 +1343,43 @@ roundControls model open record =
 -- Words
 
 
-faceName : Face -> String
-faceName face =
-    case face of
-        TenRing ->
-            "Ten ring"
-
-        Field ->
-            "Field"
-
-
-describeRound : Round -> String
-describeRound round =
-    faceName round.face
-        ++ " target, "
-        ++ String.fromInt round.arrows
-        ++ " arrows per end, X line scores "
-        ++ (if round.innerX then
-                "down"
-
-            else
-                "up"
-           )
+{-| To be confirmed or cancelled.
+-}
+questionCard : String -> Msg -> String -> Element Msg
+questionCard content msg label =
+    Ui.card []
+        [ paragraph [] [ text content ]
+        , row [ spacing 8 ] [ Ui.dangerButton msg label, Ui.button CancelledQuestion "Cancel" ]
+        ]
 
 
-roundName : Time.Zone -> Record -> String
-roundName zone record =
+roundName : Record -> String
+roundName record =
+    case record.kind of
+        Free ->
+            "Free shoot"
+
+        Prescribed format ->
+            format.name
+
+
+startedAt : Time.Zone -> Record -> String
+startedAt zone record =
     case record.started of
         Just started ->
             describeTime zone started
 
         Nothing ->
             "Earlier round"
+
+
+isOrAre : Int -> String
+isOrAre count =
+    if count == 1 then
+        "is "
+
+    else
+        "are "
 
 
 plural : Int -> String -> String

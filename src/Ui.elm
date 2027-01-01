@@ -1,16 +1,16 @@
-module Ui exposing (button, card, choice, colors, dangerButton, heading, linkButton, muted, notice, primaryButton, scoreChip)
+module Ui exposing (button, card, choice, colors, dangerButton, heading, labelledButton, linkButton, muted, notice, option, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
 
-import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, shrink, spacing, text, width)
+import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
 import Html.Attributes as HtmlAttr
-import Target exposing (Face)
+import Target exposing (Face, Rules)
 import Types exposing (Score)
 
 
@@ -157,6 +157,31 @@ choice chosen msg label =
         )
         msg
         label
+
+
+{-| For a button that shows only a symbol.
+-}
+labelledButton : String -> msg -> String -> Element msg
+labelledButton description =
+    styledButton (Region.description description :: plain)
+
+
+{-| A question with the buttons to answer it.
+-}
+option : String -> List (Element msg) -> Element msg
+option name choices =
+    Element.column [ width fill, spacing 8 ]
+        [ el [ Font.semiBold ] (text name)
+        , wrappedRow [ spacing 8 ] choices
+        ]
+
+
+xLineOption : (Rules -> msg) -> Rules -> Element msg
+xLineOption toMsg rules =
+    option "An arrow touching the X line"
+        [ choice (not rules.innerX) (toMsg { rules | innerX = False }) "Scores up"
+        , choice rules.innerX (toMsg { rules | innerX = True }) "Scores down"
+        ]
 
 
 
