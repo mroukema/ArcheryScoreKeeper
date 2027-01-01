@@ -11,13 +11,13 @@ import Element.Font as Font
 import Element.Input as Input
 import Html exposing (Html)
 import Html.Attributes as HtmlAttr
-import Json.Decode as Decode
-import Json.Encode as Encode
 import Ports
+import Scorecard exposing (End, Scorecard)
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
 import Target exposing (fieldTargetElement, tenRingTargetElement)
 import Task
+import Types exposing (Score)
 
 
 
@@ -34,11 +34,20 @@ main =
         }
 
 
-{-| The flags are the scorecard JSON from the last visit, if there is any.
+{-| The flags are what was saved on the last visit, if there is anything.
 -}
 init : Maybe String -> ( Model, Cmd Msg )
-init savedScorecard =
-    ( { initialModel | scorecard = loadScorecard savedScorecard }, getViewport )
+init flags =
+    let
+        saved =
+            Scorecard.decode flags
+    in
+    ( { initialModel
+        | scorecard = saved.scorecard
+        , currentEnd = CurrentEnd.fromPositions arrowsPerEnd saved.currentEnd
+      }
+    , getViewport
+    )
 
 
 
@@ -51,6 +60,8 @@ type Msg
     | ViewportResult Dom.Viewport
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
+    | OpenedEnd Int
+    | CancelledEdit
     | AskedNewRound
     | CancelledNewRound
     | ConfirmedNewRound
@@ -61,6 +72,16 @@ type alias Model =
     , currentEnd : CurrentEnd.Model
     , scorecard : Scorecard
     , confirmingNewRound : Bool
+    , editing : Maybe Editing
+    }
+
+
+{-| While a saved end is open on the target, the end that was being shot waits
+in `resume`.
+-}
+type alias Editing =
+    { endNumber : Int
+    , resume : CurrentEnd.Model
     }
 
 
@@ -71,25 +92,12 @@ initialModel =
         (CurrentEnd.init arrowsPerEnd)
         Dict.empty
         False
+        Nothing
 
 
 arrowsPerEnd : Int
 arrowsPerEnd =
     3
-
-
-type alias Score =
-    { label : String
-    , value : Int
-    }
-
-
-type alias Scorecard =
-    Dict Int End
-
-
-type alias End =
-    Dict Int Score
 
 
 
@@ -109,21 +117,51 @@ update msg model =
                 ( currentEnd, cmd ) =
                     CurrentEnd.update currentEndMsg model.currentEnd
             in
-            ( { model | currentEnd = currentEnd }, Cmd.map CurrentEndMsg cmd )
+            save (model.currentEnd /= currentEnd && not (CurrentEnd.isDragging currentEnd))
+                ( { model | currentEnd = currentEnd }, Cmd.map CurrentEndMsg cmd )
 
         FinishedEnd ->
-            case CurrentEnd.scores model.currentEnd of
-                Just scores ->
-                    let
-                        scorecard =
-                            addEnd scores model.scorecard
-                    in
+            case ( CurrentEnd.finished model.currentEnd, model.editing ) of
+                ( Just shots, Just { endNumber, resume } ) ->
+                    save True
+                        ( { model
+                            | scorecard = Dict.insert endNumber (Scorecard.endFromShots shots) model.scorecard
+                            , currentEnd = resume
+                            , editing = Nothing
+                          }
+                        , Cmd.none
+                        )
+
+                ( Just shots, Nothing ) ->
+                    save True
+                        ( { model
+                            | scorecard = Scorecard.addEnd (Scorecard.endFromShots shots) model.scorecard
+                            , currentEnd = CurrentEnd.init arrowsPerEnd
+                          }
+                        , Cmd.none
+                        )
+
+                ( Nothing, _ ) ->
+                    ( model, Cmd.none )
+
+        OpenedEnd endNumber ->
+            case ( Dict.get endNumber model.scorecard |> Maybe.andThen Scorecard.positions, model.editing ) of
+                ( Just positions, Nothing ) ->
                     ( { model
-                        | scorecard = scorecard
-                        , currentEnd = CurrentEnd.init arrowsPerEnd
+                        | currentEnd = CurrentEnd.fromPositions (List.length positions) positions
+                        , editing = Just { endNumber = endNumber, resume = model.currentEnd }
+                        , confirmingNewRound = False
                       }
-                    , saveScorecard scorecard
+                    , scrollToTarget
                     )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        CancelledEdit ->
+            case model.editing of
+                Just { resume } ->
+                    ( { model | currentEnd = resume, editing = Nothing }, Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -135,9 +173,7 @@ update msg model =
             ( { model | confirmingNewRound = False }, Cmd.none )
 
         ConfirmedNewRound ->
-            ( { initialModel | viewport = model.viewport }
-            , saveScorecard initialModel.scorecard
-            )
+            save True ( { initialModel | viewport = model.viewport }, Cmd.none )
 
         NoOp ->
             ( model, Cmd.none )
@@ -147,63 +183,40 @@ getViewport =
     Task.perform ViewportResult Dom.getViewport
 
 
-addEnd : List Score -> Scorecard -> Scorecard
-addEnd scores scorecard =
-    Dict.insert (Dict.size scorecard + 1) (endFromScores scores) scorecard
-
-
-endTotal : End -> Int
-endTotal end =
-    Dict.values end
-        |> List.map .value
-        |> List.sum
-
-
-endFromScores : List Score -> End
-endFromScores scores =
-    let
-        scoreIndices =
-            List.range 1 <| List.length scores
-    in
-    scores
-        |> List.map2 Tuple.pair scoreIndices
-        |> Dict.fromList
+{-| The target is at the top of the page.
+-}
+scrollToTarget : Cmd Msg
+scrollToTarget =
+    Task.perform (\_ -> NoOp) (Dom.setViewport 0 0)
 
 
 
 -- Saving
 
 
-saveScorecard : Scorecard -> Cmd msg
-saveScorecard scorecard =
-    let
-        encodeScore score =
-            Encode.object
-                [ ( "label", Encode.string score.label )
-                , ( "value", Encode.int score.value )
-                ]
-    in
-    Dict.values scorecard
-        |> Encode.list (Dict.values >> Encode.list encodeScore)
-        |> Encode.encode 0
-        |> Ports.saveScorecard
-
-
-{-| Missing or unreadable data gives an empty scorecard.
+{-| Store the scorecard and the arrows placed so far, if asked to. Changes to an
+open saved end are not stored until they are saved.
 -}
-loadScorecard : Maybe String -> Scorecard
-loadScorecard saved =
+save : Bool -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+save needed ( model, cmd ) =
     let
-        scoreDecoder =
-            Decode.map2 Score
-                (Decode.field "label" Decode.string)
-                (Decode.field "value" Decode.int)
+        currentEnd =
+            Maybe.withDefault model.currentEnd (Maybe.map .resume model.editing)
     in
-    saved
-        |> Maybe.withDefault "[]"
-        |> Decode.decodeString (Decode.list (Decode.list scoreDecoder))
-        |> Result.withDefault []
-        |> List.foldl addEnd Dict.empty
+    if needed then
+        ( model
+        , Cmd.batch
+            [ cmd
+            , Ports.saveScorecard <|
+                Scorecard.encode
+                    { scorecard = model.scorecard
+                    , currentEnd = CurrentEnd.positions currentEnd
+                    }
+            ]
+        )
+
+    else
+        ( model, cmd )
 
 
 
@@ -225,28 +238,44 @@ view model =
         (Element.column []
             [ tenRingTargetElement model (CurrentEnd.overlay model.currentEnd)
                 |> Element.map CurrentEndMsg
-            , CurrentEnd.summary model.currentEnd
-            , finishEndButton model.currentEnd
+            , CurrentEnd.summary (currentEndTitle model) model.currentEnd
+            , currentEndControls model
             , Element.el [ Element.spacing 12 ] <| text "Scorecard"
-            , targetScorecard model.scorecard
+            , targetScorecard model
             , newRoundControls model
             , fieldTargetElement model []
             ])
 
 
-finishEndButton : CurrentEnd.Model -> Element Msg
-finishEndButton currentEnd =
-    case CurrentEnd.scores currentEnd of
-        Just _ ->
-            button FinishedEnd "Save End"
+currentEndTitle : Model -> String
+currentEndTitle model =
+    case model.editing of
+        Just { endNumber } ->
+            "Editing #" ++ String.fromInt endNumber
 
         Nothing ->
+            "Current End"
+
+
+currentEndControls : Model -> Element Msg
+currentEndControls model =
+    case ( model.editing, CurrentEnd.finished model.currentEnd ) of
+        ( Just _, _ ) ->
+            Element.row [ Element.spacing 12 ]
+                [ button FinishedEnd "Save Changes"
+                , button CancelledEdit "Cancel"
+                ]
+
+        ( Nothing, Just _ ) ->
+            button FinishedEnd "Save End"
+
+        ( Nothing, Nothing ) ->
             Element.none
 
 
 newRoundControls : Model -> Element Msg
 newRoundControls model =
-    if Dict.isEmpty model.scorecard then
+    if Dict.isEmpty model.scorecard || model.editing /= Nothing then
         Element.none
 
     else if model.confirmingNewRound then
@@ -271,39 +300,53 @@ button msg label =
         }
 
 
-targetScorecard : Scorecard -> Element msg
-targetScorecard ends =
-    let
-        total =
-            Dict.values ends
-                |> List.map endTotal
-                |> List.sum
-    in
+targetScorecard : Model -> Element Msg
+targetScorecard model =
     Element.column [ Element.spacing 6 ]
-        (List.map renderScoringEnd (Dict.toList ends)
-            ++ [ text ("Total " ++ String.fromInt total) ]
+        (List.map (renderScoringEnd model.editing) (Dict.toList model.scorecard)
+            ++ [ text ("Total " ++ String.fromInt (Scorecard.total model.scorecard)) ]
         )
 
 
-renderScoringEnd ( index, scores ) =
+{-| Tapping an end opens it on the target, if it was saved with positions and no
+other end is open.
+-}
+renderScoringEnd : Maybe Editing -> ( Int, End ) -> Element Msg
+renderScoringEnd editing ( endNumber, end ) =
     let
-        endNumber =
-            "#"
-                ++ String.fromInt index
-                |> text
-                |> Element.el []
+        isOpen =
+            Maybe.map .endNumber editing == Just endNumber
 
-        endScores =
-            scores
-                |> Dict.toList
-                |> List.map renderScores
-    in
-    (endNumber :: endScores ++ [ text ("= " ++ String.fromInt (endTotal scores)) ])
-        |> Element.row
-            [ Background.color <| rgba255 180 212 212 0.7
-            , Element.spacing 12
+        canOpen =
+            editing == Nothing && Scorecard.positions end /= Nothing
+
+        cells =
+            [ text ("#" ++ String.fromInt endNumber) ]
+                ++ List.map (.score >> renderScore) end
+                ++ [ text ("= " ++ String.fromInt (Scorecard.endTotal end)) ]
+
+        attributes =
+            [ Background.color <|
+                if isOpen then
+                    rgba255 255 229 82 0.7
+
+                else
+                    rgba255 180 212 212 0.7
+            , Element.paddingXY 8 10
             ]
+    in
+    if canOpen then
+        Input.button attributes
+            { onPress = Just (OpenedEnd endNumber)
+            , label =
+                Element.row [ Element.spacing 12 ]
+                    (cells ++ [ Element.el [ Font.underline ] (text "Edit") ])
+            }
+
+    else
+        Element.row (Element.spacing 12 :: attributes) cells
 
 
-renderScores ( _, score ) =
+renderScore : Score -> Element msg
+renderScore score =
     Element.el [] <| text score.label
