@@ -8,9 +8,7 @@
     "start": "npm run elm-live",
     "elm-live": "elm-live src/Main.elm -- --output=elm.js --debug",
     "phone": "elm-live src/Main.elm --host=0.0.0.0 -- --output=elm.js --debug",
-    "elm-live-old": "elm-live src/elm/targetScoreKeeper.elm -- --output=elm.js --debug",
-    "elm-build": "elm make --output=elm.js --debug src/Main.elm",
-    "elm-build-old": "elm make --output=elm.js --debug src/elm/targetScoreKeeper.elm"
+    "elm-build": "elm make --output=elm.js --debug src/Main.elm"
   },
   "repository": {
     "type": "git",
