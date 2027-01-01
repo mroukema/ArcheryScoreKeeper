@@ -3,6 +3,7 @@ module Main exposing (main)
 import Browser
 import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
+import CurrentEnd
 import Dict exposing (Dict)
 import Element exposing (Element, fill, height, px, rgba255, text, width)
 import Element.Background as Background
@@ -10,9 +11,12 @@ import Element.Font as Font
 import Element.Input as Input
 import Html exposing (Html)
 import Html.Attributes as HtmlAttr
+import Json.Decode as Decode
+import Json.Encode as Encode
+import Ports
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
-import Target exposing (tenRingTarget)
+import Target exposing (fieldTargetElement, tenRingTargetElement)
 import Task
 
 
@@ -20,7 +24,7 @@ import Task
 -- Init
 
 
-main : Program () Model Msg
+main : Program (Maybe String) Model Msg
 main =
     Browser.element
         { init = init
@@ -30,9 +34,11 @@ main =
         }
 
 
-init : () -> ( Model, Cmd Msg )
-init _ =
-    ( initialModel, getViewport )
+{-| The flags are the scorecard JSON from the last visit, if there is any.
+-}
+init : Maybe String -> ( Model, Cmd Msg )
+init savedScorecard =
+    ( { initialModel | scorecard = loadScorecard savedScorecard }, getViewport )
 
 
 
@@ -43,11 +49,18 @@ type Msg
     = NoOp
     | WindowResize Int Int
     | ViewportResult Dom.Viewport
+    | CurrentEndMsg CurrentEnd.Msg
+    | FinishedEnd
+    | AskedNewRound
+    | CancelledNewRound
+    | ConfirmedNewRound
 
 
 type alias Model =
     { viewport : Maybe Dom.Viewport
+    , currentEnd : CurrentEnd.Model
     , scorecard : Scorecard
+    , confirmingNewRound : Bool
     }
 
 
@@ -55,15 +68,14 @@ initialModel : Model
 initialModel =
     Model
         Nothing
-        (Dict.fromList
-            [ ( 1, endFromScores [ Score "10" 10, Score "9" 9, Score "9" 9 ] )
-            , ( 2, endFromScores [ Score "X" 10, Score "9" 9, Score "9" 9 ] )
-            , ( 3, endFromScores [ Score "X" 10, Score "10" 10, Score "9" 9 ] )
-            , ( 4, endFromScores [ Score "10" 10, Score "10" 10, Score "8" 8 ] )
-            , ( 5, endFromScores [ Score "9" 10, Score "9" 10, Score "9" 8 ] )
-            , ( 6, endFromScores [ Score "X" 10, Score "10" 10, Score "9" 8 ] )
-            ]
-        )
+        (CurrentEnd.init arrowsPerEnd)
+        Dict.empty
+        False
+
+
+arrowsPerEnd : Int
+arrowsPerEnd =
+    3
 
 
 type alias Score =
@@ -92,12 +104,59 @@ update msg model =
         ViewportResult viewport ->
             ( { model | viewport = Just viewport }, Cmd.none )
 
+        CurrentEndMsg currentEndMsg ->
+            let
+                ( currentEnd, cmd ) =
+                    CurrentEnd.update currentEndMsg model.currentEnd
+            in
+            ( { model | currentEnd = currentEnd }, Cmd.map CurrentEndMsg cmd )
+
+        FinishedEnd ->
+            case CurrentEnd.scores model.currentEnd of
+                Just scores ->
+                    let
+                        scorecard =
+                            addEnd scores model.scorecard
+                    in
+                    ( { model
+                        | scorecard = scorecard
+                        , currentEnd = CurrentEnd.init arrowsPerEnd
+                      }
+                    , saveScorecard scorecard
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        AskedNewRound ->
+            ( { model | confirmingNewRound = True }, Cmd.none )
+
+        CancelledNewRound ->
+            ( { model | confirmingNewRound = False }, Cmd.none )
+
+        ConfirmedNewRound ->
+            ( { initialModel | viewport = model.viewport }
+            , saveScorecard initialModel.scorecard
+            )
+
         NoOp ->
             ( model, Cmd.none )
 
 
 getViewport =
     Task.perform ViewportResult Dom.getViewport
+
+
+addEnd : List Score -> Scorecard -> Scorecard
+addEnd scores scorecard =
+    Dict.insert (Dict.size scorecard + 1) (endFromScores scores) scorecard
+
+
+endTotal : End -> Int
+endTotal end =
+    Dict.values end
+        |> List.map .value
+        |> List.sum
 
 
 endFromScores : List Score -> End
@@ -112,63 +171,118 @@ endFromScores scores =
 
 
 
+-- Saving
+
+
+saveScorecard : Scorecard -> Cmd msg
+saveScorecard scorecard =
+    let
+        encodeScore score =
+            Encode.object
+                [ ( "label", Encode.string score.label )
+                , ( "value", Encode.int score.value )
+                ]
+    in
+    Dict.values scorecard
+        |> Encode.list (Dict.values >> Encode.list encodeScore)
+        |> Encode.encode 0
+        |> Ports.saveScorecard
+
+
+{-| Missing or unreadable data gives an empty scorecard.
+-}
+loadScorecard : Maybe String -> Scorecard
+loadScorecard saved =
+    let
+        scoreDecoder =
+            Decode.map2 Score
+                (Decode.field "label" Decode.string)
+                (Decode.field "value" Decode.int)
+    in
+    saved
+        |> Maybe.withDefault "[]"
+        |> Decode.decodeString (Decode.list (Decode.list scoreDecoder))
+        |> Result.withDefault []
+        |> List.foldl addEnd Dict.empty
+
+
+
 -- Subscriptions
 
 
 subscriptions model =
-    Sub.batch [ onResize WindowResize ]
-
-
+    Sub.batch
+        [ onResize WindowResize
+        , Sub.map CurrentEndMsg (CurrentEnd.subscriptions model.currentEnd)
+        ]
 
 --  View
 
 
 view : Model -> Html Msg
 view model =
-    Html.div []
-        [ Html.div
-            [ HtmlAttr.style "position" "absolute" ]
-            [ Element.layout [] <| targetElement model ]
-        , Html.div
-            [ HtmlAttr.style "position" "absolute" ]
-            [ Element.layout [] <| targetScorecard model.scorecard ]
-        ]
+    Element.layout []
+        (Element.column []
+            [ tenRingTargetElement model (CurrentEnd.overlay model.currentEnd)
+                |> Element.map CurrentEndMsg
+            , CurrentEnd.summary model.currentEnd
+            , finishEndButton model.currentEnd
+            , Element.el [ Element.spacing 12 ] <| text "Scorecard"
+            , targetScorecard model.scorecard
+            , newRoundControls model
+            , fieldTargetElement model []
+            ])
 
 
-targetElement : Model -> Element msg
-targetElement model =
-    let
-        size =
-            case model.viewport of
-                Just value ->
-                    let
-                        viewport =
-                            value.viewport
-                    in
-                    min (floor viewport.width) (floor viewport.height) |> px
+finishEndButton : CurrentEnd.Model -> Element Msg
+finishEndButton currentEnd =
+    case CurrentEnd.scores currentEnd of
+        Just _ ->
+            button FinishedEnd "Save End"
 
-                Nothing ->
-                    0 |> px
-    in
-    svg
-        [ SvgAttr.version "1.1"
-        , SvgAttr.width "100%"
-        , SvgAttr.height "100%"
-        , SvgAttr.viewBox <| Target.viewBoxToAttributeString tenRingTarget.viewBox
-        , SvgAttr.id "TargetSvg"
+        Nothing ->
+            Element.none
+
+
+newRoundControls : Model -> Element Msg
+newRoundControls model =
+    if Dict.isEmpty model.scorecard then
+        Element.none
+
+    else if model.confirmingNewRound then
+        Element.row [ Element.spacing 12 ]
+            [ text "Clear this scorecard?"
+            , button ConfirmedNewRound "Clear"
+            , button CancelledNewRound "Cancel"
+            ]
+
+    else
+        button AskedNewRound "New Round"
+
+
+button : Msg -> String -> Element Msg
+button msg label =
+    Input.button
+        [ Background.color <| rgba255 180 212 212 0.7
+        , Element.padding 12
         ]
-        [ tenRingTarget.view
-        ]
-        |> Element.html
-        |> Element.el [ height size, width size ]
+        { onPress = Just msg
+        , label = text label
+        }
 
 
 targetScorecard : Scorecard -> Element msg
 targetScorecard ends =
-    ends
-        |> Dict.toList
-        |> List.map renderScoringEnd
-        |> Element.column [ Element.spacing 6 ]
+    let
+        total =
+            Dict.values ends
+                |> List.map endTotal
+                |> List.sum
+    in
+    Element.column [ Element.spacing 6 ]
+        (List.map renderScoringEnd (Dict.toList ends)
+            ++ [ text ("Total " ++ String.fromInt total) ]
+        )
 
 
 renderScoringEnd ( index, scores ) =
@@ -184,8 +298,7 @@ renderScoringEnd ( index, scores ) =
                 |> Dict.toList
                 |> List.map renderScores
     in
-    endNumber
-        :: endScores
+    (endNumber :: endScores ++ [ text ("= " ++ String.fromInt (endTotal scores)) ])
         |> Element.row
             [ Background.color <| rgba255 180 212 212 0.7
             , Element.spacing 12

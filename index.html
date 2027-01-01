@@ -1,40 +1,41 @@
 <!doctype html>
 <html class="mdc-typography">
   <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="style.css" />
     <link
         rel="stylesheet"
         href="https://unpkg.com/material-components-web@latest/dist/material-components-web.min.css">
-  </head
+  </head>
   <body>
     <div id="elmMain"></div>
     <script src="elm.js"></script>
     <script>
     (function () {
-        var app = Elm.Main.init({
-            node: document.getElementById('elmMain'),
-            flags:
-                [ "Galactic Empire"
-                , "http://localhost:7500/ui/multi-site/dashboard/map"
-                , "http://localhost:7500/ui/multi-site/dashboard/map"
-                ]
-            });
+        var storageKey = "archeryScorecard";
 
-    //     app.ports.getClientBoundingBox.subscribe(function(elementId) {
-    //       var queriedElement = document.getElementById(elementId);
-    //       console.log("getClientBoundingBox()");
-    //       if (!queriedElement) {
-    //         console.error("Can't find " + elementId)
-    //         return;
-    //       }
-    //       var boundingBox = queriedElement.getBoundingClientRect();
-    //
-    //       if (!boundingBox) {
-    //         console.error('No bBox for ' + elementId)
-    //         return;
-    //       }
-    //       app.ports.boundingBoxResult.send(boundingBox);
-    //     });
+        // localStorage throws if the browser blocks it; the app still works, unsaved.
+        function load() {
+            try {
+                return localStorage.getItem(storageKey);
+            } catch (e) {
+                console.warn("Could not load the scorecard", e);
+                return null;
+            }
+        }
+
+        var app = Elm.Main.init({
+            node: document.getElementById("elmMain"),
+            flags: load()
+        });
+
+        app.ports.saveScorecard.subscribe(function (json) {
+            try {
+                localStorage.setItem(storageKey, json);
+            } catch (e) {
+                console.warn("Could not save the scorecard", e);
+            }
+        });
     })();
     </script>
   </body>
