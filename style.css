@@ -1,3 +1,4 @@
-.ask-horizontal-list {
-    display: inline
+/* Always leave room for the scroll bar, so the target does not change size. */
+html {
+    overflow-y: scroll;
 }

@@ -1,4 +1,4 @@
-module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, scoreArrow, targetElement, view, viewBox)
+module Target exposing (Face(..), Round, arrowChoices, defaultRound, distance, elementId, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
 
 import String exposing (fromFloat, fromInt)
 import Svg exposing (svg, Attribute, Svg)
@@ -6,7 +6,6 @@ import Svg.Attributes exposing (cx, cy, r, fill, stroke, strokeWidth, d, id)
 import Svg.Attributes as SvgAttr
 import Types exposing (..)
 import Element exposing (Element, px) 
-import Browser.Dom as Dom
 
 
 --Model
@@ -282,6 +281,17 @@ targetFor face =
             fieldTarget
 
 
+{-| The color of the ring that gives this score, or Nothing for a miss. An X is
+in the same color as the ring around it.
+-}
+ringColor : Face -> Score -> Maybe String
+ringColor face score =
+    (targetFor face).spec
+        |> List.filter (\ring -> ring.score.value == score.value)
+        |> List.head
+        |> Maybe.map .ringColor
+
+
 elementId : Face -> String
 elementId face =
     (targetFor face).id
@@ -297,19 +307,13 @@ viewBox face =
     (targetFor face).viewBox
 
 
-targetElement : { a | viewport : Maybe Dom.Viewport, round : Round } -> List (Svg msg) -> Element msg
-targetElement { viewport, round } overlay =
+{-| The size is in pixels.
+-}
+targetElement : Int -> Face -> List (Svg msg) -> Element msg
+targetElement size face overlay =
     let
         target =
-            targetFor round.face
-
-        size =
-            case viewport of
-                Just value ->
-                    min (floor value.viewport.width) (floor value.viewport.height) |> px
-
-                Nothing ->
-                    0 |> px
+            targetFor face
     in
     svg
         [ SvgAttr.version "1.1"
@@ -321,4 +325,4 @@ targetElement { viewport, round } overlay =
         ]
         (target.view :: overlay)
         |> Element.html
-        |> Element.el [ Element.height size, Element.width size ]
+        |> Element.el [ Element.height (px size), Element.width (px size) ]

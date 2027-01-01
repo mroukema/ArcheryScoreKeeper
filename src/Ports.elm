@@ -1,7 +1,51 @@
-port module Ports exposing (saveScorecard)
+port module Ports exposing (download, keepUnreadable, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds)
 
-{-| Store the JSON encoded scorecard. It is handed back as the flags on startup.
+{-| Everything that needs the JavaScript in index.html.
 -}
 
 
-port saveScorecard : String -> Cmd msg
+{-| Store all rounds, as JSON. They are handed back in the flags on startup.
+-}
+port saveRounds : String -> Cmd msg
+
+
+{-| The browser refused to store the rounds.
+-}
+port saveFailed : (() -> msg) -> Sub msg
+
+
+{-| Another tab stored different rounds.
+-}
+port roundsChanged : (String -> msg) -> Sub msg
+
+
+{-| Set aside stored rounds that could not be read, so that saving does not
+overwrite the only copy.
+-}
+port keepUnreadable : String -> Cmd msg
+
+
+{-| The part of the address from the # on. It says which page is open, so that
+the back button and reloading work.
+-}
+port pageChanged : (String -> msg) -> Sub msg
+
+
+{-| Go to another page, without leaving the current one in the history.
+-}
+port replacePage : String -> Cmd msg
+
+
+{-| Offer a file to the user.
+-}
+port download : { name : String, contents : String } -> Cmd msg
+
+
+{-| Ask the user for a file. Nothing is picked if they change their mind.
+-}
+port pickFile : () -> Cmd msg
+
+
+{-| What the picked file contains.
+-}
+port pickedFile : (String -> msg) -> Sub msg
