@@ -1,4 +1,4 @@
-module Model exposing (ArrowDraft, ArrowForms, Draft, Model, Msg(..), NoteForm, OpenRound, Page(..), PartDraft, Question(..), Setup, closeMenuId, currentRound, endNoteId, menuButtonId, nextArrow, nextBow, noArrowForms, numberedTypes, openPage, openRound, quivers, refreshRound, savedNoteId, shownEnd)
+module Model exposing (ArrowDraft, ArrowForms, Draft, Model, Msg(..), NoteForm, NoteSubject(..), OpenRound, Page(..), PartDraft, Question(..), Setup, closeMenuId, currentRound, endNoteId, menuButtonId, nextArrow, nextBow, noArrowForms, numberedTypes, openPage, openRound, quivers, refreshRound, savedNoteId, shownEnd)
 
 {-| The state of the app, and everything that can happen to it.
 -}
@@ -223,12 +223,18 @@ type alias OpenRound =
     }
 
 
-{-| For the note of a saved end, once it is chosen.
+{-| For the note of the round or a saved end, once that is chosen.
 -}
 type alias NoteForm =
-    { endNumber : Maybe Int
+    { subject : NoteSubject
     , note : String
     }
+
+
+type NoteSubject
+    = WholeRound
+    | SavedEnd Int
+    | EndToChoose
 
 
 {-| The distance and size as typed.

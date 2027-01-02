@@ -6,7 +6,7 @@ module Update exposing (getViewport, saveRecord, update)
 import Arrow.Part as ArrowPart
 import Browser.Dom as Dom
 import Dict exposing (Dict)
-import Model exposing (ArrowDraft, Model, Msg(..), OpenRound, Page(..))
+import Model exposing (ArrowDraft, Model, Msg(..), NoteSubject(..), OpenRound, Page(..))
 import Page.Equipment as EquipmentPage
 import Page.FormatForm as FormatForm
 import Ports
@@ -724,9 +724,22 @@ update msg model =
                 \open record ->
                     case open.noteForm of
                         Just form ->
-                            saveRecord
-                                { record | scorecard = Dict.update (Maybe.withDefault 0 form.endNumber) (Maybe.map (\end -> { end | note = String.trim form.note })) record.scorecard }
-                                { model | page = RoundPage { open | noteForm = Nothing } }
+                            let
+                                note =
+                                    String.trim form.note
+
+                                changed =
+                                    case form.subject of
+                                        WholeRound ->
+                                            { record | roundNote = note }
+
+                                        SavedEnd endNumber ->
+                                            { record | scorecard = Dict.update endNumber (Maybe.map (\end -> { end | note = note })) record.scorecard }
+
+                                        EndToChoose ->
+                                            record
+                            in
+                            saveRecord changed { model | page = RoundPage { open | noteForm = Nothing } }
 
                         Nothing ->
                             ( model, Cmd.none )

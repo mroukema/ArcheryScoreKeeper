@@ -143,7 +143,7 @@ require("./lib")(
       };
     };
     check(
-      s.version == 14 &&
+      s.version == 15 &&
         H()
           .presets.map((x) => x.name)
           .join() == "Full,Bare,Woods" &&
@@ -300,7 +300,7 @@ require("./lib")(
     await press(o, "Metric");
     const w = await stored(o);
     check(
-      w.version == 14 &&
+      w.version == 15 &&
         JSON.stringify(withoutEmpty(w.rounds)) == JSON.stringify(v.rounds) &&
         w.bows.every(
           (b, i) =>

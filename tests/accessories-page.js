@@ -101,7 +101,7 @@ require("./lib")(
       S = () => s.bows.find((b) => b.name == "Spare"),
       P = (x) => s.presets.find((q) => q.name == x);
     check(
-      s.version == 14 &&
+      s.version == 15 &&
         s.presets.length == 2 &&
         s.presets.every(
           (x) =>
