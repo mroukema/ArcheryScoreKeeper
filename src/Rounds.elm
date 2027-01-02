@@ -1,10 +1,11 @@
-module Rounds exposing (Counts, CustomArrow, CustomBow, CustomCategory, CustomFormat, CustomPart, CustomSingle, Kind(..), Merged, Problem(..), Record, ShotResult, Store, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowCategories, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeBow, removeCategory, removePart, removeSingle, results, saveBow, saveCategory, savePart, saveSingle, singlesFor, singlesOf, sizeIsOpen, useBowForAll, useForAll)
+module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomCategory, CustomFormat, CustomPart, CustomSingle, Kind(..), Merged, Problem(..), Record, ShotResult, Store, accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowCategories, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeAccessory, removeBow, removeCategory, removePart, removeSingle, results, saveAccessory, saveBow, saveCategory, savePart, saveSingle, singlesFor, singlesOf, sizeIsOpen, useBowForAll, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
 format.
 -}
 
+import Accessory exposing (Accessory)
 import ArrowPart exposing (Part, PartType)
 import ArrowRules
 import ArrowType exposing (ArrowType, Placed)
@@ -41,12 +42,13 @@ type alias Store =
     , bows : Dict String CustomBow
     , defaultBow : Maybe String
     , categories : Dict String CustomCategory
+    , accessories : Dict String CustomAccessory
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -118,6 +120,13 @@ type alias CustomBow =
     { id : String
     , updated : Posix
     , bow : Bow
+    }
+
+
+type alias CustomAccessory =
+    { id : String
+    , updated : Posix
+    , accessory : Accessory
     }
 
 
@@ -308,8 +317,33 @@ bowChoices store =
 -}
 bowFor : Store -> Maybe String -> Maybe Bow.Shot
 bowFor store id =
+    let
+        attached bow =
+            accessoryChoices store
+                |> List.filter (\item -> List.member item.id bow.accessories)
+                |> List.map (\item -> Accessory.toShot item.id item.accessory)
+    in
     Maybe.andThen (\known -> Dict.get known store.bows) id
-        |> Maybe.map (\item -> Bow.toShot item.id item.bow)
+        |> Maybe.map (\item -> Bow.toShot item.id (attached item.bow) item.bow)
+
+
+{-| By name.
+-}
+accessoryChoices : Store -> List CustomAccessory
+accessoryChoices store =
+    List.sortBy (.accessory >> .name >> String.toLower) (Dict.values store.accessories)
+
+
+{-| Rounds keep their copy as it is.
+-}
+saveAccessory : CustomAccessory -> Store -> Store
+saveAccessory item store =
+    { store | accessories = Dict.insert item.id item store.accessories }
+
+
+removeAccessory : String -> Store -> Store
+removeAccessory id store =
+    { store | accessories = Dict.remove id store.accessories }
 
 
 {-| Rounds show the new name too. Someone's first bow is most likely the one
@@ -785,6 +819,7 @@ type alias Merged =
     , singles : Counts
     , bows : Counts
     , categories : Counts
+    , accessories : Counts
     }
 
 
@@ -823,6 +858,9 @@ merge incoming existing =
         ( categories, categoryCounts ) =
             mergeById incoming.categories existing.categories
 
+        ( accessories, accessoryCounts ) =
+            mergeById incoming.accessories existing.accessories
+
         chosenBow =
             if existing.defaultBow == Nothing then
                 incoming.defaultBow
@@ -839,7 +877,7 @@ merge incoming existing =
     in
     -- Both may have used a different version of the same type.
     { store =
-        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories
+        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories
             |> updateCopies identity
             |> updateLabels
             |> updateCategories identity
@@ -851,6 +889,7 @@ merge incoming existing =
     , singles = singleCounts
     , bows = bowCounts
     , categories = categoryCounts
+    , accessories = accessoryCounts
     }
 
 
@@ -887,7 +926,7 @@ mergeById incoming existing =
 7.  Numbered arrows.
 8.  Colors of numbered arrows, and settings.
 9.  Numbered arrows have only notes, without a description.
-10. Bows.
+10. Bows and their accessories.
 
 -}
 formatVersion : Int
@@ -917,6 +956,7 @@ encode store =
             , ( "bows", Encode.list encodeCustomBow (Dict.values store.bows) )
             , ( "defaultBow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultBow) )
             , ( "bowCategories", Encode.list encodeCustomCategory (Dict.values store.categories) )
+            , ( "accessories", Encode.list encodeCustomAccessory (Dict.values store.accessories) )
             ]
 
 
@@ -995,6 +1035,16 @@ encodeCustomBow { id, updated, bow } =
          , ( "updated", encodeTime updated )
          ]
             ++ Bow.encode bow
+        )
+
+
+encodeCustomAccessory : CustomAccessory -> Encode.Value
+encodeCustomAccessory { id, updated, accessory } =
+    Encode.object
+        ([ ( "id", Encode.string id )
+         , ( "updated", encodeTime updated )
+         ]
+            ++ Accessory.encode accessory
         )
 
 
@@ -1095,6 +1145,7 @@ storeDecoder decodeFormat =
         |> with (Decoding.optional "bows" (byId customBowDecoder) Dict.empty)
         |> with (Decoding.optional "defaultBow" (Decode.nullable Decode.string) Nothing)
         |> with (Decoding.optional "bowCategories" (byId customCategoryDecoder) Dict.empty)
+        |> with (Decoding.optional "accessories" (byId customAccessoryDecoder) Dict.empty)
 
 
 {-| For more fields than `Decode.map8` can have.
@@ -1181,6 +1232,14 @@ customBowDecoder =
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
         Bow.decoder
+
+
+customAccessoryDecoder : Decoder CustomAccessory
+customAccessoryDecoder =
+    Decode.map3 CustomAccessory
+        (Decode.field "id" idDecoder)
+        (Decode.field "updated" timeDecoder)
+        Accessory.decoder
 
 
 customCategoryDecoder : Decoder CustomCategory

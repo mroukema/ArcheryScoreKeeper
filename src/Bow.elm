@@ -1,14 +1,17 @@
-module Bow exposing (Bow, Measure, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toPounds, toShot, toString, unitName, units)
+module Bow exposing (Bow, Measure, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toFullString, toPounds, toShot, toString, unitName, units)
 
 {-| The bows of the shooter.
 -}
 
+import Accessory
 import ArrowPart exposing (PartType)
+import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
-{-| Only the name is required.
+{-| Only the name is required. `accessories` are the ids of those attached. Ones that
+were deleted since are ignored.
 -}
 type alias Bow =
     { name : String
@@ -17,6 +20,7 @@ type alias Bow =
     , drawLength : Maybe Measure
     , length : Maybe Measure
     , notes : String
+    , accessories : List String
     }
 
 
@@ -28,12 +32,13 @@ type alias Shot =
     , name : String
     , category : Maybe PartType
     , drawWeight : Maybe Measure
+    , accessories : List Accessory.Shot
     }
 
 
-toShot : String -> Bow -> Shot
-toShot id { name, category, drawWeight } =
-    Shot id name category drawWeight
+toShot : String -> List Accessory.Shot -> Bow -> Shot
+toShot id accessories { name, category, drawWeight } =
+    Shot id name category drawWeight accessories
 
 
 {-| The user can add more, in the same way as types of arrow parts. The ids are
@@ -53,6 +58,19 @@ builtInCategories =
 toString : Shot -> String
 toString bow =
     String.join ", " (bow.name :: essentials bow)
+
+
+{-| With what was attached to it.
+-}
+toFullString : Shot -> String
+toFullString bow =
+    toString bow
+        ++ (if List.isEmpty bow.accessories then
+                ""
+
+            else
+                ", with " ++ String.join ", " (List.map .name bow.accessories)
+           )
 
 
 essentials : { a | category : Maybe PartType, drawWeight : Maybe Measure } -> List String
@@ -218,6 +236,7 @@ encode bow =
     , ( "drawLength", orNull encodeMeasure bow.drawLength )
     , ( "length", orNull encodeMeasure bow.length )
     , ( "notes", Encode.string bow.notes )
+    , ( "accessories", Encode.list Encode.string bow.accessories )
     ]
 
 
@@ -228,6 +247,7 @@ encodeShot bow =
         , ( "name", Encode.string bow.name )
         , ( "category", orNull ArrowPart.encode bow.category )
         , ( "drawWeight", orNull encodeMeasure bow.drawWeight )
+        , ( "accessories", Encode.list Accessory.encodeShot bow.accessories )
         ]
 
 
@@ -246,22 +266,24 @@ encodeMeasure { amount, unit } =
 
 decoder : Decoder Bow
 decoder =
-    Decode.map6 Bow
+    Decode.map7 Bow
         nameDecoder
         categoryDecoder
         (measureField "drawWeight" DrawWeight)
         (measureField "drawLength" DrawLength)
         (measureField "length" Length)
         (Decode.field "notes" Decode.string)
+        (Decoding.optional "accessories" (Decode.list Decode.string) [])
 
 
 shotDecoder : Decoder Shot
 shotDecoder =
-    Decode.map4 Shot
+    Decode.map5 Shot
         (Decode.field "id" Decode.string)
         nameDecoder
         categoryDecoder
         (measureField "drawWeight" DrawWeight)
+        (Decoding.optional "accessories" (Decode.list Accessory.shotDecoder) [])
 
 
 nameDecoder : Decoder String

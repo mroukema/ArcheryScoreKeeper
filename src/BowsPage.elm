@@ -1,8 +1,9 @@
 module BowsPage exposing (Model, init, view)
 
-{-| To set up bows and the categories they are in.
+{-| To set up bows, their accessories and the categories they are in.
 -}
 
+import Accessory exposing (Accessory)
 import ArrowPart exposing (PartType)
 import Bow exposing (Bow, Quantity(..), Unit)
 import Dict
@@ -16,12 +17,13 @@ import Ui
 import Units
 
 
-{-| The form for a category is shown first. After that the one for the bow
+{-| The form for an accessory or category is shown first. After that the one for the bow
 continues. `deleting` is for the form that is shown.
 -}
 type alias Model =
     { draft : Maybe Draft
     , category : Maybe CategoryDraft
+    , accessory : Maybe AccessoryDraft
     , deleting : Bool
     }
 
@@ -36,12 +38,21 @@ type alias Draft =
     , drawLength : Typed
     , length : Typed
     , notes : String
+    , accessories : List String
     }
 
 
 type alias Typed =
     { amount : String
     , unit : Unit
+    }
+
+
+{-| An accessory being added, or changed if it has an id.
+-}
+type alias AccessoryDraft =
+    { id : Maybe String
+    , accessory : Accessory
     }
 
 
@@ -56,7 +67,7 @@ type alias CategoryDraft =
 
 init : Model
 init =
-    { draft = Nothing, category = Nothing, deleting = False }
+    { draft = Nothing, category = Nothing, accessory = Nothing, deleting = False }
 
 
 toDraft : Store -> Maybe String -> Bow -> Draft
@@ -74,6 +85,7 @@ toDraft store id bow =
     , drawLength = typed (Units.bowLength store.units) bow.drawLength
     , length = typed (Units.bowLength store.units) bow.length
     , notes = bow.notes
+    , accessories = List.filter (\attached -> Dict.member attached store.accessories) bow.accessories
     }
 
 
@@ -92,7 +104,7 @@ fromDraft draft =
         Err "The name can have up to 20 characters."
 
     else
-        Result.map3 (\weight drawLength length -> Bow name draft.category weight drawLength length (String.trim draft.notes))
+        Result.map3 (\weight drawLength length -> Bow name draft.category weight drawLength length (String.trim draft.notes) draft.accessories)
             (parse DrawWeight draft.drawWeight)
             (parse DrawLength draft.drawLength)
             (parse Length draft.length)
@@ -111,6 +123,8 @@ type alias Messages msg =
     , choseDefault : String -> msg
     , savedCategory : Maybe PartType -> PartType -> msg
     , deletedCategory : PartType -> msg
+    , savedAccessory : Maybe String -> Accessory -> msg
+    , deletedAccessory : String -> msg
     }
 
 
@@ -118,7 +132,7 @@ view : Messages msg -> Store -> Model -> List (Element msg)
 view messages store model =
     let
         blank =
-            Bow "" Nothing Nothing Nothing Nothing ""
+            Bow "" Nothing Nothing Nothing Nothing "" []
 
         bows =
             Rounds.bowChoices store
@@ -129,16 +143,20 @@ view messages store model =
 
       else
         Ui.card [ padding 0, spacing 0, Element.clip ] (List.map (bowRow messages store) bows)
-    , case ( model.category, model.draft ) of
-        ( Just category, _ ) ->
+    , case ( model.accessory, model.category, model.draft ) of
+        ( Just accessory, _, _ ) ->
+            accessoryForm messages model accessory
+
+        ( Nothing, Just category, _ ) ->
             categoryForm messages store model category
 
-        ( Nothing, Just draft ) ->
+        ( Nothing, Nothing, Just draft ) ->
             form messages store model draft
 
-        ( Nothing, Nothing ) ->
+        ( Nothing, Nothing, Nothing ) ->
             column [ width fill, spacing 24 ]
                 [ Ui.primaryButton (messages.changed { init | draft = Just (toDraft store Nothing blank) }) "Add a bow"
+                , accessoriesCard messages store
                 , categoriesCard messages store
                 ]
     ]
@@ -156,6 +174,12 @@ bowRow messages store { id, bow } =
         [ column [ width (minimum 170 fill), spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text bow.name ]
             , Ui.muted (Bow.describe bow)
+            , case Maybe.withDefault [] (Maybe.map .accessories (Rounds.bowFor store (Just id))) of
+                [] ->
+                    none
+
+                attached ->
+                    Ui.muted ("With " ++ String.join ", " (List.map .name attached))
             ]
         , row [ alignRight, spacing 8 ]
             [ Ui.labelledButton ("Edit " ++ bow.name) (messages.changed { init | draft = Just (toDraft store (Just id) bow) }) "Edit"
@@ -219,13 +243,30 @@ form messages store model draft =
         , measure "Draw weight" DrawWeight draft.drawWeight (\typed -> { draft | drawWeight = typed })
         , measure "Draw length" DrawLength draft.drawLength (\typed -> { draft | drawLength = typed })
         , measure "Bow length" Length draft.length (\typed -> { draft | length = typed })
-        , Input.multiline (Element.height (shrink |> minimum 110) :: Ui.inputStyle)
-            { onChange = \notes -> change { draft | notes = notes }
-            , text = draft.notes
-            , placeholder = Nothing
-            , label = Input.labelAbove [ Font.semiBold ] (text "Notes and history")
-            , spellcheck = True
-            }
+        , Ui.option "Accessories"
+            (List.map
+                (\{ id, accessory } ->
+                    let
+                        attached =
+                            List.member id draft.accessories
+                    in
+                    Ui.choice attached
+                        (change
+                            { draft
+                                | accessories =
+                                    if attached then
+                                        List.filter ((/=) id) draft.accessories
+
+                                    else
+                                        draft.accessories ++ [ id ]
+                            }
+                        )
+                        accessory.name
+                )
+                (Rounds.accessoryChoices store)
+                ++ [ Ui.labelledButton "Add an accessory" (messages.changed { model | accessory = Just newAccessory, deleting = False }) "Add…" ]
+            )
+        , notesInput draft.notes (\notes -> change { draft | notes = notes })
         , Ui.muted "Only the name is required. Some prescribed rounds also ask for the category or draw weight."
         , case fromDraft draft of
             Ok bow ->
@@ -269,6 +310,138 @@ formButtons messages model { cancelled, delete, question, label } =
 
         ( Nothing, _ ) ->
             cancel
+
+
+
+-- Accessories
+
+
+newAccessory : AccessoryDraft
+newAccessory =
+    { id = Nothing, accessory = Accessory "" Nothing "" }
+
+
+accessoriesCard : Messages msg -> Store -> Element msg
+accessoriesCard messages store =
+    let
+        accessoryRow { id, accessory } =
+            let
+                bows =
+                    Rounds.bowChoices store
+                        |> List.filter (\{ bow } -> List.member id bow.accessories)
+                        |> List.map (.bow >> .name)
+
+                details =
+                    List.filterMap identity
+                        [ accessory.kind
+                        , if List.isEmpty bows then
+                            Nothing
+
+                          else
+                            Just ("on " ++ String.join ", " bows)
+                        ]
+            in
+            row
+                [ width fill
+                , padding 12
+                , spacing 8
+                , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+                , Border.color Ui.colors.line
+                ]
+                [ column [ width fill, spacing 6 ]
+                    [ paragraph [ Font.semiBold ] [ text accessory.name ]
+                    , if List.isEmpty details then
+                        none
+
+                      else
+                        Ui.muted (String.join ", " details)
+                    ]
+                , Ui.labelledButton ("Edit " ++ accessory.name)
+                    (messages.changed { init | accessory = Just { id = Just id, accessory = accessory } })
+                    "Edit"
+                ]
+    in
+    Ui.card [ padding 0, spacing 0, Element.clip ]
+        (column [ width fill, padding 12, spacing 12 ]
+            [ Ui.heading "Your accessories"
+            , Ui.muted "Sights, stabilizers and anything else you attach to your bows. Attach them by editing a bow."
+            , Ui.button (messages.changed { init | accessory = Just newAccessory }) "Add an accessory"
+            ]
+            :: List.map accessoryRow (Rounds.accessoryChoices store)
+        )
+
+
+accessoryForm : Messages msg -> Model -> AccessoryDraft -> Element msg
+accessoryForm messages model { id, accessory } =
+    let
+        change new =
+            messages.changed { model | accessory = Just { id = id, accessory = new }, deleting = False }
+
+        name =
+            String.join " " (String.words accessory.name)
+
+        -- Choosing the same one again clears it.
+        kindChoice kind =
+            let
+                chosen =
+                    accessory.kind == Just kind
+            in
+            Ui.choice chosen
+                (change
+                    { accessory
+                        | kind =
+                            if chosen then
+                                Nothing
+
+                            else
+                                Just kind
+                    }
+                )
+                kind
+    in
+    Ui.card [ spacing 16 ]
+        [ Ui.heading <|
+            if id == Nothing then
+                "Add an accessory"
+
+            else
+                "Edit accessory"
+        , Input.text Ui.inputStyle
+            { onChange = \typed -> change { accessory | name = typed }
+            , text = accessory.name
+            , placeholder = Nothing
+            , label = Input.labelAbove [ Font.semiBold ] (text "Name")
+            }
+        , Ui.option "Type" (List.map kindChoice Accessory.kinds)
+        , notesInput accessory.notes (\notes -> change { accessory | notes = notes })
+        , Ui.muted "Only the name is required."
+        , if name == "" then
+            Ui.muted "Give the accessory a name to save it."
+
+          else if String.length name > 30 then
+            Ui.muted "The name can have up to 30 characters."
+
+          else
+            Ui.primaryButton (messages.savedAccessory id { accessory | name = name, notes = String.trim accessory.notes }) "Save accessory"
+        , formButtons messages
+            model
+            { cancelled = { model | accessory = Nothing, deleting = False }
+            , delete = Maybe.map messages.deletedAccessory id
+            , question = "Delete this accessory with its notes? It is taken off your bows. Rounds you shot with it stay as they are."
+            , label = "Delete accessory"
+            }
+        ]
+
+
+notesInput : String -> (String -> msg) -> Element msg
+notesInput notes toMsg =
+    Input.multiline (Element.height (shrink |> minimum 110) :: Ui.inputStyle)
+        { onChange = toMsg
+        , text = notes
+        , placeholder = Nothing
+        , label = Input.labelAbove [ Font.semiBold ] (text "Notes and history")
+        , spellcheck = True
+        }
 
 
 
