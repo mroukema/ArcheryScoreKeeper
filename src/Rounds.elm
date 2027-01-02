@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomCategory, CustomFormat, CustomPart, CustomSingle, Kind(..), Merged, Problem(..), Record, ShotResult, Store, accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowCategories, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeAccessory, removeBow, removeCategory, removePart, removeSingle, results, saveAccessory, saveBow, saveCategory, savePart, saveSingle, singlesFor, singlesOf, sizeIsOpen, useBowForAll, useForAll)
+module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeAccessory, removeBow, removePart, removeSingle, removeType, results, saveAccessory, saveBow, savePart, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -41,14 +41,15 @@ type alias Store =
     , units : Units
     , bows : Dict String CustomBow
     , defaultBow : Maybe String
-    , categories : Dict String CustomCategory
+    , categories : Dict String CustomType
     , accessories : Dict String CustomAccessory
+    , accessoryTypes : Dict String CustomType
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -130,13 +131,19 @@ type alias CustomAccessory =
     }
 
 
-{-| A category of bows that the user added. The id is that of the category.
+{-| A category of bows or type of accessory that the user added. The id is that of
+the type.
 -}
-type alias CustomCategory =
+type alias CustomType =
     { id : String
     , updated : Posix
-    , category : PartType
+    , partType : PartType
     }
+
+
+type TypeOf
+    = BowCategory
+    | AccessoryType
 
 
 {-| The numbered arrows of a type, in order.
@@ -402,89 +409,137 @@ mapBows change record =
 
 {-| The ones of the app, and then the user's own by name.
 -}
-bowCategories : Store -> List PartType
-bowCategories store =
-    Bow.builtInCategories ++ List.sortBy (.name >> String.toLower) (List.map .category (Dict.values store.categories))
+typesOf : TypeOf -> Store -> List PartType
+typesOf what store =
+    let
+        own =
+            List.sortBy (.name >> String.toLower) (List.map .partType (Dict.values (customTypes what store)))
+    in
+    case what of
+        BowCategory ->
+            Bow.builtInCategories ++ own
+
+        AccessoryType ->
+            Accessory.builtInKinds ++ own
 
 
-{-| Add a category, or change the one that it replaces everywhere it is used.
+customTypes : TypeOf -> Store -> Dict String CustomType
+customTypes what store =
+    case what of
+        BowCategory ->
+            store.categories
+
+        AccessoryType ->
+            store.accessoryTypes
+
+
+mapCustomTypes : TypeOf -> (Dict String CustomType -> Dict String CustomType) -> Store -> Store
+mapCustomTypes what change store =
+    case what of
+        BowCategory ->
+            { store | categories = change store.categories }
+
+        AccessoryType ->
+            { store | accessoryTypes = change store.accessoryTypes }
+
+
+{-| Add a type, or change the one that it replaces everywhere it is used.
 -}
-saveCategory : Posix -> Maybe PartType -> PartType -> Store -> Store
-saveCategory now replaced category store =
+saveType : Posix -> TypeOf -> Maybe PartType -> PartType -> Store -> Store
+saveType now what replaced partType store =
     let
         changed =
             case replaced of
                 Just old ->
-                    replaceCategory (always now) old.id category (removeCategory old store)
+                    replaceType (always now) what old.id partType (removeType what old store)
 
                 Nothing ->
                     store
     in
-    -- Bows also have copies of categories that count as this one.
-    updateCategories (always now)
-        { changed | categories = Dict.insert category.id (CustomCategory category.id now category) changed.categories }
+    -- There are also copies of types that count as this one.
+    updateTypes (always now) what (mapCustomTypes what (Dict.insert partType.id (CustomType partType.id now partType)) changed)
 
 
-{-| Bows and rounds that use the category keep their copy.
+{-| What uses the type keeps its copy.
 -}
-removeCategory : PartType -> Store -> Store
-removeCategory category store =
-    { store | categories = Dict.remove category.id store.categories }
+removeType : TypeOf -> PartType -> Store -> Store
+removeType what partType =
+    mapCustomTypes what (Dict.remove partType.id)
 
 
-updateCategories : (Posix -> Posix) -> Store -> Store
-updateCategories touch store =
-    List.foldl (\{ category } -> replaceCategory touch category.id category) store (Dict.values store.categories)
+updateTypes : (Posix -> Posix) -> TypeOf -> Store -> Store
+updateTypes touch what store =
+    List.foldl (\{ partType } -> replaceType touch what partType.id partType) store (Dict.values (customTypes what store))
 
 
-replaceCategory : (Posix -> Posix) -> String -> PartType -> Store -> Store
-replaceCategory touch oldId category store =
+{-| What was attached to a bow in a round never changes, so neither do the types
+of accessories there.
+-}
+replaceType : (Posix -> Posix) -> TypeOf -> String -> PartType -> Store -> Store
+replaceType touch what oldId partType store =
     let
         replace used =
             if used.id == oldId then
-                category
+                partType
 
             else
                 used
 
-        inBow bow =
-            { bow | category = Maybe.map replace bow.category }
-
-        inFormat format =
-            let
-                rules =
-                    format.bowRules
-            in
-            { format | bowRules = { rules | categories = List.map replace rules.categories } }
-
-        inRecord record =
-            mapBows inBow
-                { record
-                    | kind =
-                        case record.kind of
-                            Free ->
-                                Free
-
-                            Prescribed format ->
-                                Prescribed (inFormat format)
-                }
-
         replaceId id =
             if id == oldId then
-                category.id
+                partType.id
 
             else
                 id
 
-        inCategory other =
+        inType other =
             { other | countsAs = List.map replaceId other.countsAs }
+
+        inRules rules =
+            case what of
+                BowCategory ->
+                    { rules | categories = List.map replace rules.categories }
+
+                AccessoryType ->
+                    { rules | forbidden = List.map replace rules.forbidden }
+
+        inFormat format =
+            { format | bowRules = inRules format.bowRules }
+
+        changed =
+            mapCustomTypes what
+                (Dict.map (\_ -> changeItem touch (\item -> { item | partType = inType item.partType })))
+                { store | formats = Dict.map (\_ -> changeItem touch (\item -> { item | format = inFormat item.format })) store.formats }
     in
-    { store
-        | bows = Dict.map (\_ -> changeItem touch (\item -> { item | bow = inBow item.bow })) store.bows
-        , formats = Dict.map (\_ -> changeItem touch (\item -> { item | format = inFormat item.format })) store.formats
-        , categories = Dict.map (\_ -> changeItem touch (\item -> { item | category = inCategory item.category })) store.categories
-        , rounds = Dict.map (\_ -> inRecord) store.rounds
-    }
+    case what of
+        BowCategory ->
+            let
+                inBow bow =
+                    { bow | category = Maybe.map replace bow.category }
+
+                inRecord record =
+                    mapBows inBow
+                        { record
+                            | kind =
+                                case record.kind of
+                                    Free ->
+                                        Free
+
+                                    Prescribed format ->
+                                        Prescribed (inFormat format)
+                        }
+            in
+            { changed
+                | bows = Dict.map (\_ -> changeItem touch (\item -> { item | bow = inBow item.bow })) store.bows
+                , rounds = Dict.map (\_ -> inRecord) store.rounds
+            }
+
+        AccessoryType ->
+            let
+                inAccessory accessory =
+                    { accessory | kind = Maybe.map replace accessory.kind }
+            in
+            { changed | accessories = Dict.map (\_ -> changeItem touch (\item -> { item | accessory = inAccessory item.accessory })) store.accessories }
 
 
 {-| Only what really changed gets a new time.
@@ -820,6 +875,7 @@ type alias Merged =
     , bows : Counts
     , categories : Counts
     , accessories : Counts
+    , accessoryTypes : Counts
     }
 
 
@@ -861,6 +917,9 @@ merge incoming existing =
         ( accessories, accessoryCounts ) =
             mergeById incoming.accessories existing.accessories
 
+        ( accessoryTypes, accessoryTypeCounts ) =
+            mergeById incoming.accessoryTypes existing.accessoryTypes
+
         chosenBow =
             if existing.defaultBow == Nothing then
                 incoming.defaultBow
@@ -877,10 +936,11 @@ merge incoming existing =
     in
     -- Both may have used a different version of the same type.
     { store =
-        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories
+        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories accessoryTypes
             |> updateCopies identity
             |> updateLabels
-            |> updateCategories identity
+            |> updateTypes identity BowCategory
+            |> updateTypes identity AccessoryType
             |> updateBowNames
     , rounds = roundCounts
     , formats = formatCounts
@@ -890,6 +950,7 @@ merge incoming existing =
     , bows = bowCounts
     , categories = categoryCounts
     , accessories = accessoryCounts
+    , accessoryTypes = accessoryTypeCounts
     }
 
 
@@ -955,7 +1016,8 @@ encode store =
             , ( "units", Units.encode store.units )
             , ( "bows", Encode.list encodeCustomBow (Dict.values store.bows) )
             , ( "defaultBow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultBow) )
-            , ( "bowCategories", Encode.list encodeCustomCategory (Dict.values store.categories) )
+            , ( "bowCategories", Encode.list encodeCustomType (Dict.values store.categories) )
+            , ( "accessoryTypes", Encode.list encodeCustomType (Dict.values store.accessoryTypes) )
             , ( "accessories", Encode.list encodeCustomAccessory (Dict.values store.accessories) )
             ]
 
@@ -1048,11 +1110,11 @@ encodeCustomAccessory { id, updated, accessory } =
         )
 
 
-encodeCustomCategory : CustomCategory -> Encode.Value
-encodeCustomCategory { updated, category } =
+encodeCustomType : CustomType -> Encode.Value
+encodeCustomType { updated, partType } =
     Encode.object
         [ ( "updated", encodeTime updated )
-        , ( "category", ArrowPart.encode category )
+        , ( "type", ArrowPart.encode partType )
         ]
 
 
@@ -1144,8 +1206,9 @@ storeDecoder decodeFormat =
         (Decoding.optional "units" Units.decoder Units.Mixed)
         |> with (Decoding.optional "bows" (byId customBowDecoder) Dict.empty)
         |> with (Decoding.optional "defaultBow" (Decode.nullable Decode.string) Nothing)
-        |> with (Decoding.optional "bowCategories" (byId customCategoryDecoder) Dict.empty)
+        |> with (Decoding.optional "bowCategories" (byId (customTypeDecoder "bow category" Bow.builtInCategories)) Dict.empty)
         |> with (Decoding.optional "accessories" (byId customAccessoryDecoder) Dict.empty)
+        |> with (Decoding.optional "accessoryTypes" (byId (customTypeDecoder "type of accessory" Accessory.builtInKinds)) Dict.empty)
 
 
 {-| For more fields than `Decode.map8` can have.
@@ -1242,11 +1305,11 @@ customAccessoryDecoder =
         Accessory.decoder
 
 
-customCategoryDecoder : Decoder CustomCategory
-customCategoryDecoder =
-    Decode.map2 (\updated category -> CustomCategory category.id updated category)
+customTypeDecoder : String -> List PartType -> Decoder CustomType
+customTypeDecoder what known =
+    Decode.map2 (\updated partType -> CustomType partType.id updated partType)
         (Decode.field "updated" timeDecoder)
-        (Decode.field "category" (ArrowPart.typeDecoder "bow category" Bow.builtInCategories))
+        (Decode.field "type" (ArrowPart.typeDecoder what known))
 
 
 customSingleDecoder : Decoder CustomSingle

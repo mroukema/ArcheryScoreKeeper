@@ -26,7 +26,7 @@ import FormatForm
 import Html exposing (Html)
 import NumberedPage
 import Ports
-import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomSingle, Kind(..), Record, Store)
+import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomSingle, Kind(..), Record, Store, TypeOf(..))
 import Scorecard exposing (End)
 import SingleArrow exposing (SingleArrow, Tag)
 import SizeField
@@ -160,9 +160,9 @@ type Msg
     | CreatedBow (Maybe String) Bow Posix
     | DeletedBow String
     | ChoseDefaultBow String
-    | SavedCategory (Maybe PartType) PartType
-    | CreatedCategory (Maybe PartType) PartType Posix
-    | DeletedCategory PartType
+    | SavedType TypeOf (Maybe PartType) PartType
+    | CreatedType TypeOf (Maybe PartType) PartType Posix
+    | DeletedType TypeOf PartType
     | SavedAccessory (Maybe String) Accessory
     | CreatedAccessory (Maybe String) Accessory Posix
     | DeletedAccessory String
@@ -915,19 +915,28 @@ update msg model =
             in
             saveStore { store | defaultBow = Just id } model
 
-        SavedCategory replaced category ->
-            ( model, Task.perform (CreatedCategory replaced category) Time.now )
+        SavedType what replaced partType ->
+            ( model, Task.perform (CreatedType what replaced partType) Time.now )
 
-        CreatedCategory replaced category now ->
-            -- It is most likely for the bow being added.
-            saveStore (Rounds.saveCategory now replaced category model.store)
-                (changeBows
-                    (\page -> { page | draft = Maybe.map (\draft -> { draft | category = Just category }) page.draft, category = Nothing, deleting = False })
-                    model
-                )
+        CreatedType what replaced partType now ->
+            let
+                -- It is most likely for the bow or accessory being added.
+                choose page =
+                    case what of
+                        BowCategory ->
+                            { page | draft = Maybe.map (\draft -> { draft | category = Just partType }) page.draft }
 
-        DeletedCategory category ->
-            saveStore (Rounds.removeCategory category model.store) { model | page = BowsPage BowsPage.init }
+                        AccessoryType ->
+                            { page | accessory = Maybe.map (\draft -> { draft | accessory = withKind draft.accessory }) page.accessory }
+
+                withKind accessory =
+                    { accessory | kind = Just partType }
+            in
+            saveStore (Rounds.saveType now what replaced partType model.store)
+                (changeBows (choose >> (\page -> { page | typeDraft = Nothing, deleting = False })) model)
+
+        DeletedType what partType ->
+            saveStore (Rounds.removeType what partType model.store) { model | page = BowsPage BowsPage.init }
 
         SavedAccessory id accessory ->
             ( model, Task.perform (CreatedAccessory id accessory) Time.now )
@@ -1244,7 +1253,7 @@ describeImport merged =
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
 
         parts =
-            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles ++ describe "bow" merged.bows ++ describe "bow category" merged.categories ++ describe "accessory" merged.accessories
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles ++ describe "bow" merged.bows ++ describe "bow category" merged.categories ++ describe "accessory" merged.accessories ++ describe "accessory type" merged.accessoryTypes
     in
     if List.isEmpty parts then
         "There is nothing in that file."
@@ -1598,8 +1607,8 @@ bowsPage model page =
                 , saved = SavedBow
                 , deleted = DeletedBow
                 , choseDefault = ChoseDefaultBow
-                , savedCategory = SavedCategory
-                , deletedCategory = DeletedCategory
+                , savedType = SavedType
+                , deletedType = DeletedType
                 , savedAccessory = SavedAccessory
                 , deletedAccessory = DeletedAccessory
                 }
@@ -2127,7 +2136,7 @@ buildPage model draft =
 
             else
                 "Edit prescribed round"
-        , Element.map FormMsg (FormatForm.view (Rounds.bowCategories model.store) (Rounds.partTypes model.store) draft.form)
+        , Element.map FormMsg (FormatForm.view { categories = Rounds.typesOf BowCategory model.store, accessories = Rounds.typesOf AccessoryType model.store } (Rounds.partTypes model.store) draft.form)
         , case FormatForm.toFormat draft.form of
             Ok format ->
                 Ui.primaryButton (SavedFormat format) "Save prescribed round"

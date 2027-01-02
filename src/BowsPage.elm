@@ -1,6 +1,6 @@
 module BowsPage exposing (Model, init, view)
 
-{-| To set up bows, their accessories and the categories they are in.
+{-| To set up bows, their accessories and the categories and types of those.
 -}
 
 import Accessory exposing (Accessory)
@@ -12,17 +12,18 @@ import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Rounds exposing (CustomBow, Store)
+import Rounds exposing (CustomBow, Store, TypeOf(..))
 import Ui
 import Units
 
 
-{-| The form for an accessory or category is shown first. After that the one for the bow
-continues. `deleting` is for the form that is shown.
+{-| The form for a type is shown first, then that for an accessory, and then the one
+for the bow. Each continues after the one before it. `deleting` is for the form
+that is shown.
 -}
 type alias Model =
     { draft : Maybe Draft
-    , category : Maybe CategoryDraft
+    , typeDraft : Maybe TypeDraft
     , accessory : Maybe AccessoryDraft
     , deleting : Bool
     }
@@ -56,10 +57,12 @@ type alias AccessoryDraft =
     }
 
 
-{-| A category being added, or changed if there is one that it replaces.
+{-| A category of bows or type of accessory being added, or changed if there is one
+that it replaces.
 -}
-type alias CategoryDraft =
-    { replaced : Maybe PartType
+type alias TypeDraft =
+    { what : TypeOf
+    , replaced : Maybe PartType
     , name : String
     , countsAs : List PartType
     }
@@ -67,7 +70,7 @@ type alias CategoryDraft =
 
 init : Model
 init =
-    { draft = Nothing, category = Nothing, accessory = Nothing, deleting = False }
+    { draft = Nothing, typeDraft = Nothing, accessory = Nothing, deleting = False }
 
 
 toDraft : Store -> Maybe String -> Bow -> Draft
@@ -121,8 +124,8 @@ type alias Messages msg =
     , saved : Maybe String -> Bow -> msg
     , deleted : String -> msg
     , choseDefault : String -> msg
-    , savedCategory : Maybe PartType -> PartType -> msg
-    , deletedCategory : PartType -> msg
+    , savedType : TypeOf -> Maybe PartType -> PartType -> msg
+    , deletedType : TypeOf -> PartType -> msg
     , savedAccessory : Maybe String -> Accessory -> msg
     , deletedAccessory : String -> msg
     }
@@ -143,12 +146,12 @@ view messages store model =
 
       else
         Ui.card [ padding 0, spacing 0, Element.clip ] (List.map (bowRow messages store) bows)
-    , case ( model.accessory, model.category, model.draft ) of
-        ( Just accessory, _, _ ) ->
-            accessoryForm messages model accessory
+    , case ( model.typeDraft, model.accessory, model.draft ) of
+        ( Just typeDraft, _, _ ) ->
+            typeForm messages store model typeDraft
 
-        ( Nothing, Just category, _ ) ->
-            categoryForm messages store model category
+        ( Nothing, Just accessory, _ ) ->
+            accessoryForm messages store model accessory
 
         ( Nothing, Nothing, Just draft ) ->
             form messages store model draft
@@ -157,7 +160,7 @@ view messages store model =
             column [ width fill, spacing 24 ]
                 [ Ui.primaryButton (messages.changed { init | draft = Just (toDraft store Nothing blank) }) "Add a bow"
                 , accessoriesCard messages store
-                , categoriesCard messages store
+                , typesCard messages store
                 ]
     ]
 
@@ -235,10 +238,10 @@ form messages store model draft =
 
         -- Choosing the same one again clears it.
         , Ui.option "Category"
-            (Ui.partChoices (Rounds.bowCategories store)
+            (Ui.partChoices (Rounds.typesOf BowCategory store)
                 (Maybe.withDefault [] (Maybe.map List.singleton draft.category))
                 (\chosen -> change { draft | category = List.head (List.reverse chosen) })
-                ++ [ Ui.labelledButton "Add a category" (messages.changed { model | category = Just newCategory, deleting = False }) "Other…" ]
+                ++ [ Ui.labelledButton "Add a category" (messages.changed { model | typeDraft = Just (newType BowCategory), deleting = False }) "Other…" ]
             )
         , measure "Draw weight" DrawWeight draft.drawWeight (\typed -> { draft | drawWeight = typed })
         , measure "Draw length" DrawLength draft.drawLength (\typed -> { draft | drawLength = typed })
@@ -333,7 +336,7 @@ accessoriesCard messages store =
 
                 details =
                     List.filterMap identity
-                        [ accessory.kind
+                        [ Maybe.map .name accessory.kind
                         , if List.isEmpty bows then
                             Nothing
 
@@ -371,33 +374,14 @@ accessoriesCard messages store =
         )
 
 
-accessoryForm : Messages msg -> Model -> AccessoryDraft -> Element msg
-accessoryForm messages model { id, accessory } =
+accessoryForm : Messages msg -> Store -> Model -> AccessoryDraft -> Element msg
+accessoryForm messages store model { id, accessory } =
     let
         change new =
             messages.changed { model | accessory = Just { id = id, accessory = new }, deleting = False }
 
         name =
             String.join " " (String.words accessory.name)
-
-        -- Choosing the same one again clears it.
-        kindChoice kind =
-            let
-                chosen =
-                    accessory.kind == Just kind
-            in
-            Ui.choice chosen
-                (change
-                    { accessory
-                        | kind =
-                            if chosen then
-                                Nothing
-
-                            else
-                                Just kind
-                    }
-                )
-                kind
     in
     Ui.card [ spacing 16 ]
         [ Ui.heading <|
@@ -412,7 +396,14 @@ accessoryForm messages model { id, accessory } =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Name")
             }
-        , Ui.option "Type" (List.map kindChoice Accessory.kinds)
+
+        -- Choosing the same one again clears it.
+        , Ui.option "Type"
+            (Ui.partChoices (Rounds.typesOf AccessoryType store)
+                (Maybe.withDefault [] (Maybe.map List.singleton accessory.kind))
+                (\chosen -> change { accessory | kind = List.head (List.reverse chosen) })
+                ++ [ Ui.labelledButton "Add a type" (messages.changed { model | typeDraft = Just (newType AccessoryType), deleting = False }) "Other…" ]
+            )
         , notesInput accessory.notes (\notes -> change { accessory | notes = notes })
         , Ui.muted "Only the name is required. Some prescribed rounds also ask for the type."
         , if name == "" then
@@ -445,24 +436,29 @@ notesInput notes toMsg =
 
 
 
--- Categories
+-- Categories and types
 
 
-newCategory : CategoryDraft
-newCategory =
-    { replaced = Nothing, name = "", countsAs = [] }
+newType : TypeOf -> TypeDraft
+newType what =
+    { what = what, replaced = Nothing, name = "", countsAs = [] }
 
 
-categoriesCard : Messages msg -> Store -> Element msg
-categoriesCard messages store =
+typesCard : Messages msg -> Store -> Element msg
+typesCard messages store =
     let
-        known =
-            Rounds.bowCategories store
-
-        categoryRow { category } =
+        typeRow what partType =
             let
                 countsAs =
-                    List.map (\id -> PartType id (ArrowPart.nameOfId known id) []) category.countsAs
+                    List.map (\id -> PartType id (ArrowPart.nameOfId (Rounds.typesOf what store) id) []) partType.countsAs
+
+                label =
+                    case what of
+                        BowCategory ->
+                            "Bow category"
+
+                        AccessoryType ->
+                            "Accessory"
             in
             row
                 [ width fill
@@ -472,48 +468,85 @@ categoriesCard messages store =
                 , Border.color Ui.colors.line
                 ]
                 [ column [ width fill, spacing 6 ]
-                    [ paragraph [ Font.semiBold ] [ text category.name ]
+                    [ paragraph [ Font.semiBold ] [ text partType.name ]
                     , Ui.muted <|
                         if List.isEmpty countsAs then
-                            "Matches only its own name"
+                            label ++ ", matches only its own name"
 
                         else
-                            "Also counts as " ++ String.toLower (String.join ", " (List.map .name countsAs))
+                            label ++ ", also counts as " ++ String.toLower (String.join ", " (List.map .name countsAs))
                     ]
-                , Ui.labelledButton ("Edit " ++ category.name)
-                    (messages.changed { init | category = Just { replaced = Just category, name = category.name, countsAs = countsAs } })
+                , Ui.labelledButton ("Edit " ++ partType.name)
+                    (messages.changed { init | typeDraft = Just { what = what, replaced = Just partType, name = partType.name, countsAs = countsAs } })
                     "Edit"
                 ]
+
+        rows what =
+            Dict.values >> List.map (.partType >> typeRow what)
     in
     Ui.card [ padding 0, spacing 0, Element.clip ]
         (column [ width fill, padding 12, spacing 12 ]
-            [ Ui.heading "Your own categories"
-            , Ui.muted "Categories of bows that are not in the app's list."
-            , Ui.button (messages.changed { init | category = Just newCategory }) "Add a category"
+            [ Ui.heading "Your own types"
+            , Ui.muted "Categories of bows and types of accessories that are not in the app's lists."
+            , wrappedRow [ spacing 8 ]
+                [ Ui.button (messages.changed { init | typeDraft = Just (newType BowCategory) }) "Add a category"
+                , Ui.button (messages.changed { init | typeDraft = Just (newType AccessoryType) }) "Add an accessory type"
+                ]
             ]
-            :: List.map categoryRow (Dict.values store.categories)
+            :: rows BowCategory store.categories
+            ++ rows AccessoryType store.accessoryTypes
         )
 
 
-categoryForm : Messages msg -> Store -> Model -> CategoryDraft -> Element msg
-categoryForm messages store model draft =
+typeForm : Messages msg -> Store -> Model -> TypeDraft -> Element msg
+typeForm messages store model draft =
     let
         change new =
-            messages.changed { model | category = Just new, deleting = False }
+            messages.changed { model | typeDraft = Just new, deleting = False }
 
         others =
-            List.filter (\category -> Maybe.map .id draft.replaced /= Just category.id) (Rounds.bowCategories store)
+            List.filter (\partType -> Maybe.map .id draft.replaced /= Just partType.id) (Rounds.typesOf draft.what store)
 
         name =
             String.join " " (String.words draft.name)
+
+        countsAs =
+            String.toLower (String.join " or " (List.map .name draft.countsAs))
+
+        -- Rounds name the categories they allow, but the accessories they do not.
+        words =
+            case draft.what of
+                BowCategory ->
+                    { add = "Add a category"
+                    , noun = "category"
+                    , effect =
+                        if List.isEmpty draft.countsAs then
+                            "Only rounds that ask for this name, or allow any bow, will accept it."
+
+                        else
+                            "Rounds that allow " ++ countsAs ++ " will accept it too."
+                    , deleting = "Delete this category? Bows and rounds that use it keep it."
+                    }
+
+                AccessoryType ->
+                    { add = "Add an accessory type"
+                    , noun = "type"
+                    , effect =
+                        if List.isEmpty draft.countsAs then
+                            "Only rounds that rule out this name will refuse it."
+
+                        else
+                            "Rounds that do not allow " ++ countsAs ++ " will refuse it too."
+                    , deleting = "Delete this type? Accessories and rounds that use it keep it."
+                    }
     in
     Ui.card [ spacing 16 ]
         [ Ui.heading <|
             if draft.replaced == Nothing then
-                "Add a category"
+                words.add
 
             else
-                "Edit category"
+                "Edit " ++ words.noun
         , Input.text Ui.inputStyle
             { onChange = \typed -> change { draft | name = typed }
             , text = draft.name
@@ -521,29 +554,24 @@ categoryForm messages store model draft =
             , label = Input.labelAbove [ Font.semiBold ] (text "Name")
             }
         , Ui.option "Also counts as"
-            (Ui.partChoices others draft.countsAs (\countsAs -> change { draft | countsAs = countsAs }))
-        , Ui.muted <|
-            if List.isEmpty draft.countsAs then
-                "Only rounds that ask for this name, or allow any bow, will accept it."
-
-            else
-                "Rounds that allow " ++ String.toLower (String.join " or " (List.map .name draft.countsAs)) ++ " will accept it too."
+            (Ui.partChoices others draft.countsAs (\chosen -> change { draft | countsAs = chosen }))
+        , Ui.muted words.effect
         , if name == "" then
-            Ui.muted "Give the category a name to save it."
+            Ui.muted ("Give the " ++ words.noun ++ " a name to save it.")
 
           else if String.length name > 20 then
             Ui.muted "The name can have up to 20 characters."
 
           else if List.any (\other -> ArrowPart.normalize other.name == ArrowPart.normalize name) others then
-            Ui.muted "There already is a category with this name."
+            Ui.muted ("There already is a " ++ words.noun ++ " with this name.")
 
           else
-            Ui.primaryButton (messages.savedCategory draft.replaced (ArrowPart.custom name (List.map .id draft.countsAs))) "Save category"
+            Ui.primaryButton (messages.savedType draft.what draft.replaced (ArrowPart.custom name (List.map .id draft.countsAs))) ("Save " ++ words.noun)
         , formButtons messages
             model
-            { cancelled = { model | category = Nothing, deleting = False }
-            , delete = Maybe.map messages.deletedCategory draft.replaced
-            , question = "Delete this category? Bows and rounds that use it keep it."
-            , label = "Delete category"
+            { cancelled = { model | typeDraft = Nothing, deleting = False }
+            , delete = Maybe.map (messages.deletedType draft.what) draft.replaced
+            , question = words.deleting
+            , label = "Delete " ++ words.noun
             }
         ]

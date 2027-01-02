@@ -13,14 +13,14 @@ import Json.Encode as Encode
 
 {-| A bow has to meet all of the criteria. A draw weight that is exactly the
 limit is allowed. Without categories all are allowed, otherwise the one of the
-bow has to be, or count as, one of them. `forbidden` are the types of accessories that
-cannot be attached.
+bow has to be, or count as, one of them. Accessories
+that are, or count as, one of the `forbidden` types cannot be attached.
 -}
 type alias BowRules =
     { categories : List PartType
     , minDrawWeight : Maybe Measure
     , maxDrawWeight : Maybe Measure
-    , forbidden : List String
+    , forbidden : List PartType
     }
 
 
@@ -101,8 +101,8 @@ problems rules maybeBow =
                             Just ("type of " ++ accessory.name ++ " not filled in")
 
                         ( forbidden, Just kind ) ->
-                            if List.member kind forbidden then
-                                Just (accessory.name ++ " (" ++ String.toLower kind ++ ") is not allowed")
+                            if List.any (\type_ -> ArrowPart.accepts type_ kind) forbidden then
+                                Just (accessory.name ++ " (" ++ String.toLower kind.name ++ ") is not allowed")
 
                             else
                                 Nothing
@@ -137,7 +137,7 @@ describe rules =
                 []
 
             else
-                [ "not allowed on the bow: " ++ String.toLower (String.join " or " rules.forbidden) ]
+                [ "not allowed on the bow: " ++ String.toLower (String.join " or " (List.map .name rules.forbidden)) ]
            )
 
 
@@ -151,7 +151,7 @@ encode rules =
         [ ( "categories", Encode.list ArrowPart.encode rules.categories )
         , ( "minDrawWeight", limit rules.minDrawWeight )
         , ( "maxDrawWeight", limit rules.maxDrawWeight )
-        , ( "forbiddenAccessories", Encode.list Encode.string rules.forbidden )
+        , ( "forbiddenAccessories", Encode.list ArrowPart.encode rules.forbidden )
         ]
 
 
@@ -165,4 +165,4 @@ decoder =
         (Decode.field "categories" (Decode.list (ArrowPart.typeDecoder "bow category" Bow.builtInCategories)))
         (limit "minDrawWeight")
         (limit "maxDrawWeight")
-        (Decoding.optional "forbiddenAccessories" (Decode.list Accessory.filledDecoder) [])
+        (Decoding.optional "forbiddenAccessories" (Decode.list Accessory.kindDecoder) [])

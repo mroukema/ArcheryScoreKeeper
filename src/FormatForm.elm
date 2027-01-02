@@ -3,7 +3,6 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
-import Accessory
 import ArrowPart exposing (PartType)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
@@ -51,7 +50,7 @@ type alias TypedBowRules =
     , minDrawWeight : String
     , maxDrawWeight : String
     , unit : Bow.Unit
-    , forbidden : List String
+    , forbidden : List PartType
     }
 
 
@@ -301,11 +300,11 @@ number most typed =
             )
 
 
-{-| `partTypes` are the types of a part that can be chosen, and `categories` those
-of bows.
+{-| `partTypes` are the types of a part that can be chosen, and `bowTypes` the
+categories of bows and types of accessories.
 -}
-view : List PartType -> (ArrowPart.Part -> List PartType) -> Model -> Element Msg
-view categories partTypes model =
+view : BowTypes -> (ArrowPart.Part -> List PartType) -> Model -> Element Msg
+view bowTypes partTypes model =
     let
         single =
             List.length model.parts == 1
@@ -331,7 +330,7 @@ view categories partTypes model =
                 model.parts
             ++ [ Ui.muted "For a mix of targets or distances, add more parts."
                , Ui.button Added "Add another part"
-               , bowRulesCard categories model.bows
+               , bowRulesCard bowTypes model.bows
                , arrowRulesCard partTypes model.arrows
                , Ui.muted <|
                     case toFormat model of
@@ -344,8 +343,14 @@ view categories partTypes model =
         )
 
 
-bowRulesCard : List PartType -> TypedBowRules -> Element Msg
-bowRulesCard categories typed =
+type alias BowTypes =
+    { categories : List PartType
+    , accessories : List PartType
+    }
+
+
+bowRulesCard : BowTypes -> TypedBowRules -> Element Msg
+bowRulesCard { categories, accessories } typed =
     let
         weightInput label value change =
             Input.text (width (px 90) :: Ui.decimalInputStyle)
@@ -382,21 +387,10 @@ bowRulesCard categories typed =
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
             ]
-        , Ui.option "Accessories that are not allowed"
-            (List.map
-                (\kind ->
-                    Ui.choice (List.member kind typed.forbidden)
-                        (ChangedBowRules
-                            { typed
-                                | forbidden =
-                                    -- In the order of the list, so that they read the same.
-                                    List.filter (\other -> (other == kind) /= List.member other typed.forbidden) Accessory.kinds
-                            }
-                        )
-                        kind
-                )
-                Accessory.kinds
-            )
+        , column [ width fill, spacing 8 ]
+            [ Ui.option "Accessories that are not allowed" (Ui.partChoices accessories typed.forbidden (\chosen -> ChangedBowRules { typed | forbidden = chosen }))
+            , Ui.muted "You can add more types under Your bows."
+            ]
         ]
 
 
