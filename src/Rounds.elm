@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeAccessory, removeBow, removePart, removeSingle, removeType, results, saveAccessory, saveBow, savePart, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
+module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, attach, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, presetsFor, removeAccessory, removeBow, removePart, removeSingle, removeType, results, saveAccessory, saveBow, savePart, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -324,14 +324,51 @@ bowChoices store =
 -}
 bowFor : Store -> Maybe String -> Maybe Bow.Shot
 bowFor store id =
-    let
-        attached bow =
-            accessoryChoices store
-                |> List.filter (\item -> List.member item.id bow.accessories)
-                |> List.map (\item -> Accessory.toShot item.id item.accessory)
-    in
     Maybe.andThen (\known -> Dict.get known store.bows) id
-        |> Maybe.map (\item -> Bow.toShot item.id (attached item.bow) item.bow)
+        |> Maybe.map (\item -> Bow.toShot item.id (accessoryShots store item.bow.accessories) item.bow)
+
+
+accessoryShots : Store -> List String -> List Accessory.Shot
+accessoryShots store ids =
+    accessoryChoices store
+        |> List.filter (\item -> List.member item.id ids)
+        |> List.map (\item -> Accessory.toShot item.id item.accessory)
+
+
+{-| The bow as it would be with each of its presets, and whether it already has the
+same accessories.
+-}
+presetsFor : Store -> Bow.Shot -> List { name : String, bow : Bow.Shot, isOn : Bool }
+presetsFor store bow =
+    let
+        ids =
+            List.map .id >> List.sort
+
+        withPreset { name, accessories } =
+            let
+                attached =
+                    accessoryShots store accessories
+            in
+            { name = name, bow = { bow | accessories = attached }, isOn = ids attached == ids bow.accessories }
+    in
+    Dict.get bow.id store.bows
+        |> Maybe.map (.bow >> .presets >> List.map withPreset)
+        |> Maybe.withDefault []
+
+
+{-| Swap what is on a bow for what is on this copy of it.
+-}
+attach : Posix -> Bow.Shot -> Store -> Store
+attach now { id, accessories } store =
+    let
+        change item =
+            let
+                bow =
+                    item.bow
+            in
+            { item | updated = now, bow = { bow | accessories = List.map .id accessories } }
+    in
+    { store | bows = Dict.update id (Maybe.map change) store.bows }
 
 
 {-| By name.
@@ -988,11 +1025,12 @@ mergeById incoming existing =
 8.  Colors of numbered arrows, and settings.
 9.  Numbered arrows have only notes, without a description.
 10. Bows and their accessories.
+11. Presets of accessories.
 
 -}
 formatVersion : Int
 formatVersion =
-    10
+    11
 
 
 appName : String

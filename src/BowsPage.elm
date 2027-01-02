@@ -17,14 +17,15 @@ import Ui
 import Units
 
 
-{-| The form for a type is shown first, then that for an accessory, and then the one
-for the bow. Each continues after the one before it. `deleting` is for the form
+{-| The form for a type is shown first, then that for an accessory, then that for a
+preset of the bow, and then the one for the bow. Each continues after the one before it. `deleting` is for the form
 that is shown.
 -}
 type alias Model =
     { draft : Maybe Draft
     , typeDraft : Maybe TypeDraft
     , accessory : Maybe AccessoryDraft
+    , preset : Maybe PresetDraft
     , deleting : Bool
     }
 
@@ -41,6 +42,7 @@ type alias Draft =
     , braceHeight : Typed
     , notes : String
     , accessories : List String
+    , presets : List Bow.Preset
     }
 
 
@@ -58,6 +60,16 @@ type alias AccessoryDraft =
     }
 
 
+{-| A preset being added, or changed if there is the name of one that it replaces. It
+is stored with the bow.
+-}
+type alias PresetDraft =
+    { replaced : Maybe String
+    , name : String
+    , accessories : List String
+    }
+
+
 {-| A category of bows or type of accessory being added, or changed if there is one
 that it replaces.
 -}
@@ -71,7 +83,7 @@ type alias TypeDraft =
 
 init : Model
 init =
-    { draft = Nothing, typeDraft = Nothing, accessory = Nothing, deleting = False }
+    { draft = Nothing, typeDraft = Nothing, accessory = Nothing, preset = Nothing, deleting = False }
 
 
 toDraft : Store -> Maybe String -> Bow -> Draft
@@ -81,6 +93,10 @@ toDraft store id bow =
             { amount = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) measure)
             , unit = Maybe.withDefault usualUnit (Maybe.map .unit measure)
             }
+
+        -- Without deleted ones.
+        known =
+            List.filter (\attached -> Dict.member attached store.accessories)
     in
     { id = id
     , name = bow.name
@@ -90,7 +106,8 @@ toDraft store id bow =
     , length = typed (Units.bowLength store.units) bow.length
     , braceHeight = typed (Units.bowLength store.units) bow.braceHeight
     , notes = bow.notes
-    , accessories = List.filter (\attached -> Dict.member attached store.accessories) bow.accessories
+    , accessories = known bow.accessories
+    , presets = List.map (\preset -> { preset | accessories = known preset.accessories }) bow.presets
     }
 
 
@@ -109,7 +126,7 @@ fromDraft draft =
         Err "The name can have up to 20 characters."
 
     else
-        Result.map4 (\weight drawLength length braceHeight -> Bow name draft.category weight drawLength length braceHeight (String.trim draft.notes) draft.accessories)
+        Result.map4 (\weight drawLength length braceHeight -> Bow name draft.category weight drawLength length braceHeight (String.trim draft.notes) draft.accessories draft.presets)
             (parse DrawWeight draft.drawWeight)
             (parse DrawLength draft.drawLength)
             (parse Length draft.length)
@@ -127,6 +144,7 @@ type alias Messages msg =
     , saved : Maybe String -> Bow -> msg
     , deleted : String -> msg
     , choseDefault : String -> msg
+    , chosePreset : Bow.Shot -> msg
     , savedType : TypeOf -> Maybe PartType -> PartType -> msg
     , deletedType : TypeOf -> PartType -> msg
     , savedAccessory : Maybe String -> Accessory -> msg
@@ -138,7 +156,7 @@ view : Messages msg -> Store -> Model -> List (Element msg)
 view messages store model =
     let
         blank =
-            Bow "" Nothing Nothing Nothing Nothing Nothing "" []
+            Bow "" Nothing Nothing Nothing Nothing Nothing "" [] []
 
         bows =
             Rounds.bowChoices store
@@ -148,7 +166,7 @@ view messages store model =
         none
 
       else
-        Ui.card [ padding 0, spacing 0, Element.clip ] (List.map (bowRow messages store) bows)
+        Ui.card [ padding 0, spacing 0, Element.clip ] (List.map (bowRow messages store (model.draft == Nothing)) bows)
     , case ( model.typeDraft, model.accessory, model.draft ) of
         ( Just typeDraft, _, _ ) ->
             typeForm messages store model typeDraft
@@ -157,7 +175,12 @@ view messages store model =
             accessoryForm messages store model accessory
 
         ( Nothing, Nothing, Just draft ) ->
-            form messages store model draft
+            case model.preset of
+                Just preset ->
+                    presetForm messages store model draft preset
+
+                Nothing ->
+                    form messages store model draft
 
         ( Nothing, Nothing, Nothing ) ->
             column [ width fill, spacing 24 ]
@@ -168,8 +191,21 @@ view messages store model =
     ]
 
 
-bowRow : Messages msg -> Store -> CustomBow -> Element msg
-bowRow messages store { id, bow } =
+{-| While a bow is being edited, its accessories are chosen in the form.
+-}
+bowRow : Messages msg -> Store -> Bool -> CustomBow -> Element msg
+bowRow messages store canSwap { id, bow } =
+    let
+        shot =
+            Rounds.bowFor store (Just id)
+
+        presets =
+            if canSwap then
+                Maybe.withDefault [] (Maybe.map (Rounds.presetsFor store) shot)
+
+            else
+                []
+    in
     wrappedRow
         [ width fill
         , padding 12
@@ -180,7 +216,7 @@ bowRow messages store { id, bow } =
         [ column [ width (minimum 170 fill), spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text bow.name ]
             , Ui.muted (Bow.describe bow)
-            , case Maybe.withDefault [] (Maybe.map .accessories (Rounds.bowFor store (Just id))) of
+            , case Maybe.withDefault [] (Maybe.map .accessories shot) of
                 [] ->
                     none
 
@@ -195,6 +231,12 @@ bowRow messages store { id, bow } =
               else
                 Ui.labelledButton ("Make " ++ bow.name ++ " the default") (messages.choseDefault id) "Make default"
             ]
+        , if List.isEmpty presets then
+            none
+
+          else
+            wrappedRow [ width fill, spacing 8 ]
+                (List.map (\preset -> Ui.choice preset.isOn (messages.chosePreset preset.bow) preset.name) presets)
         ]
 
 
@@ -250,29 +292,12 @@ form messages store model draft =
         , measure "Draw length" DrawLength draft.drawLength (\typed -> { draft | drawLength = typed })
         , measure "Bow length" Length draft.length (\typed -> { draft | length = typed })
         , measure "Brace height" BraceHeight draft.braceHeight (\typed -> { draft | braceHeight = typed })
-        , Ui.option "Accessories"
-            (List.map
-                (\{ id, accessory } ->
-                    let
-                        attached =
-                            List.member id draft.accessories
-                    in
-                    Ui.choice attached
-                        (change
-                            { draft
-                                | accessories =
-                                    if attached then
-                                        List.filter ((/=) id) draft.accessories
+        , accessoryOption messages store model draft.accessories (\accessories -> change { draft | accessories = accessories })
+        , if Dict.isEmpty store.accessories then
+            none
 
-                                    else
-                                        draft.accessories ++ [ id ]
-                            }
-                        )
-                        accessory.name
-                )
-                (Rounds.accessoryChoices store)
-                ++ [ Ui.labelledButton "Add an accessory" (messages.changed { model | accessory = Just newAccessory, deleting = False }) "Add…" ]
-            )
+          else
+            presetOption messages model draft
         , notesInput draft.notes (\notes -> change { draft | notes = notes })
         , Ui.muted "Only the name is required. Some prescribed rounds also ask for the category or draw weight."
         , case fromDraft draft of
@@ -317,6 +342,138 @@ formButtons messages model { cancelled, delete, question, label } =
 
         ( Nothing, _ ) ->
             cancel
+
+
+{-| What is attached, or is in a preset.
+-}
+accessoryOption : Messages msg -> Store -> Model -> List String -> (List String -> msg) -> Element msg
+accessoryOption messages store model chosen toMsg =
+    let
+        toggle id =
+            if List.member id chosen then
+                List.filter ((/=) id) chosen
+
+            else
+                chosen ++ [ id ]
+    in
+    Ui.option "Accessories"
+        (List.map
+            (\{ id, accessory } -> Ui.choice (List.member id chosen) (toMsg (toggle id)) accessory.name)
+            (Rounds.accessoryChoices store)
+            ++ [ Ui.labelledButton "Add an accessory" (messages.changed { model | accessory = Just newAccessory, deleting = False }) "Add…" ]
+        )
+
+
+
+-- Presets
+
+
+isSame : List String -> List String -> Bool
+isSame accessories others =
+    List.sort accessories == List.sort others
+
+
+{-| The chosen one can be changed.
+-}
+presetOption : Messages msg -> Model -> Draft -> Element msg
+presetOption messages model draft =
+    let
+        edit preset =
+            messages.changed { model | preset = Just preset, deleting = False }
+
+        isChosen preset =
+            isSame preset.accessories draft.accessories
+    in
+    column [ width fill, spacing 8 ]
+        [ Ui.option "Presets"
+            (List.map
+                (\preset -> Ui.choice (isChosen preset) (messages.changed { model | draft = Just { draft | accessories = preset.accessories }, deleting = False }) preset.name)
+                draft.presets
+                ++ [ Ui.labelledButton "Add a preset" (edit { replaced = Nothing, name = "", accessories = draft.accessories }) "Add…" ]
+            )
+        , if List.isEmpty draft.presets then
+            Ui.muted "If you shoot this bow in different ways, save the accessories for each to swap between them quickly."
+
+          else
+            wrappedRow [ spacing 8 ]
+                (List.filter isChosen draft.presets
+                    |> List.map (\{ name, accessories } -> Ui.labelledButton ("Edit preset " ++ name) (edit { replaced = Just name, name = name, accessories = accessories }) "Edit preset")
+                )
+        ]
+
+
+presetForm : Messages msg -> Store -> Model -> Draft -> PresetDraft -> Element msg
+presetForm messages store model draft preset =
+    let
+        change new =
+            messages.changed { model | preset = Just new, deleting = False }
+
+        others =
+            List.filter (\other -> Just other.name /= preset.replaced) draft.presets
+
+        name =
+            String.join " " (String.words preset.name)
+
+        done new =
+            { model | draft = Just new, preset = Nothing, deleting = False }
+
+        saved =
+            Bow.Preset name preset.accessories
+
+        presets =
+            if preset.replaced == Nothing then
+                draft.presets ++ [ saved ]
+
+            else
+                List.map
+                    (\other ->
+                        if Just other.name == preset.replaced then
+                            saved
+
+                        else
+                            other
+                    )
+                    draft.presets
+    in
+    Ui.card [ spacing 16 ]
+        [ Ui.heading <|
+            if preset.replaced == Nothing then
+                "Add a preset"
+
+            else
+                "Edit preset"
+        , Input.text Ui.inputStyle
+            { onChange = \typed -> change { preset | name = typed }
+            , text = preset.name
+            , placeholder = Nothing
+            , label = Input.labelAbove [ Font.semiBold ] (text "Name")
+            }
+        , accessoryOption messages store model preset.accessories (\accessories -> change { preset | accessories = accessories })
+        , Ui.muted "A preset can also have no accessories, for the bare bow."
+        , if name == "" then
+            Ui.muted "Give the preset a name to save it."
+
+          else if String.length name > 20 then
+            Ui.muted "The name can have up to 20 characters."
+
+          else if List.any (\other -> ArrowPart.normalize other.name == ArrowPart.normalize name) others then
+            Ui.muted "This bow already has a preset with this name."
+
+          else
+            case List.filter (.accessories >> isSame preset.accessories) others of
+                same :: _ ->
+                    Ui.muted ("The preset " ++ same.name ++ " has the same accessories.")
+
+                [] ->
+                    Ui.primaryButton (messages.changed (done { draft | presets = presets, accessories = preset.accessories })) "Save preset"
+        , formButtons messages
+            model
+            { cancelled = { model | preset = Nothing, deleting = False }
+            , delete = Maybe.map (\_ -> messages.changed (done { draft | presets = others })) preset.replaced
+            , question = "Delete this preset? The accessories themselves are kept."
+            , label = "Delete preset"
+            }
+        ]
 
 
 
