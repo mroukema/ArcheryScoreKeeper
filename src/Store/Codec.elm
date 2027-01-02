@@ -45,11 +45,12 @@ import Units
 13. Weights and spine of types of arrows.
 14. Notes of ends, and names of rounds.
 15. Notes of rounds.
+16. Line breaks that score down.
 
 -}
 formatVersion : Int
 formatVersion =
-    15
+    16
 
 
 appName : String

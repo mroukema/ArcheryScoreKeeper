@@ -103,6 +103,17 @@ view screen model open record =
 
                               else
                                 none
+                            , if open.rules.linesDown && open.setup == Nothing then
+                                Ui.muted
+                                    (if Target.hasX open.rules.face && not open.rules.innerX then
+                                        "An arrow touching a line scores down, but up at the X."
+
+                                     else
+                                        "An arrow touching a line scores down."
+                                    )
+
+                              else
+                                none
                             ]
                         , if canSetUp then
                             Ui.button ToggledSetup <|
@@ -189,6 +200,12 @@ details done open record =
 
             ( Prescribed format, _, _ ) ->
                 Ui.muted (Format.describe format)
+        , case ( record.kind, Target.describeLines (List.map .rules (Dict.values record.scorecard)) ) of
+            ( Free, Just lines ) ->
+                Ui.muted ("Saved ends: " ++ lines)
+
+            _ ->
+                none
         , Ui.muted <|
             "Arrows: "
                 ++ String.join " and " (List.map ArrowType.toString (Round.shownArrows done record))

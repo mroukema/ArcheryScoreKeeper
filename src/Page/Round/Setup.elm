@@ -67,7 +67,7 @@ view store open record typed =
           else
             none
         , if record.kind == Free then
-            Ui.xLineOption ChoseRules rules
+            Ui.lineOptions ChoseRules rules
 
           else
             none

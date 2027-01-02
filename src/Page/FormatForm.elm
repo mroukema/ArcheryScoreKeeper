@@ -492,7 +492,7 @@ openPartCard single index part =
             [ numberInput "Ends" Format.maxEnds (\ends -> Changed { part | ends = ends }) part.ends
             , numberInput "Arrows per end" Format.maxArrows (\arrows -> Changed { part | arrows = arrows }) part.arrows
             ]
-        , Ui.xLineOption (\changed -> Changed { part | rules = changed }) rules
+        , Ui.lineOptions (\changed -> Changed { part | rules = changed }) rules
         , if single then
             none
 
