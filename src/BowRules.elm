@@ -3,26 +3,30 @@ module BowRules exposing (BowRules, any, decoder, describe, encode, isInOrder, p
 {-| Which bows may be used in a prescribed round.
 -}
 
+import Accessory
 import ArrowPart exposing (PartType)
 import Bow exposing (Measure)
+import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
 {-| A bow has to meet all of the criteria. A draw weight that is exactly the
 limit is allowed. Without categories all are allowed, otherwise the one of the
-bow has to be, or count as, one of them.
+bow has to be, or count as, one of them. `forbidden` are the types of accessories that
+cannot be attached.
 -}
 type alias BowRules =
     { categories : List PartType
     , minDrawWeight : Maybe Measure
     , maxDrawWeight : Maybe Measure
+    , forbidden : List String
     }
 
 
 any : BowRules
 any =
-    { categories = [], minDrawWeight = Nothing, maxDrawWeight = Nothing }
+    { categories = [], minDrawWeight = Nothing, maxDrawWeight = Nothing, forbidden = [] }
 
 
 {-| Draw weights in different units are hardly ever exactly the same.
@@ -87,8 +91,23 @@ problems rules maybeBow =
 
                     else
                         []
+
+                wrongAccessory accessory =
+                    case ( rules.forbidden, accessory.kind ) of
+                        ( [], _ ) ->
+                            Nothing
+
+                        ( _, Nothing ) ->
+                            Just ("type of " ++ accessory.name ++ " not filled in")
+
+                        ( forbidden, Just kind ) ->
+                            if List.member kind forbidden then
+                                Just (accessory.name ++ " (" ++ String.toLower kind ++ ") is not allowed")
+
+                            else
+                                Nothing
             in
-            wrongCategory ++ wrongWeight
+            wrongCategory ++ wrongWeight ++ List.filterMap wrongAccessory bow.accessories
 
 
 {-| The criteria in words, empty if there are none.
@@ -114,6 +133,12 @@ describe rules =
                 ( Nothing, Nothing ) ->
                     []
            )
+        ++ (if List.isEmpty rules.forbidden then
+                []
+
+            else
+                [ "not allowed on the bow: " ++ String.toLower (String.join " or " rules.forbidden) ]
+           )
 
 
 encode : BowRules -> Encode.Value
@@ -126,6 +151,7 @@ encode rules =
         [ ( "categories", Encode.list ArrowPart.encode rules.categories )
         , ( "minDrawWeight", limit rules.minDrawWeight )
         , ( "maxDrawWeight", limit rules.maxDrawWeight )
+        , ( "forbiddenAccessories", Encode.list Encode.string rules.forbidden )
         ]
 
 
@@ -135,7 +161,8 @@ decoder =
         limit name =
             Decode.field name (Decode.nullable (Bow.measureDecoder Bow.DrawWeight))
     in
-    Decode.map3 BowRules
+    Decode.map4 BowRules
         (Decode.field "categories" (Decode.list (ArrowPart.typeDecoder "bow category" Bow.builtInCategories)))
         (limit "minDrawWeight")
         (limit "maxDrawWeight")
+        (Decoding.optional "forbiddenAccessories" (Decode.list Accessory.filledDecoder) [])

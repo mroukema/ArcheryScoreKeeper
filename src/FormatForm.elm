@@ -3,6 +3,7 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
+import Accessory
 import ArrowPart exposing (PartType)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
@@ -50,6 +51,7 @@ type alias TypedBowRules =
     , minDrawWeight : String
     , maxDrawWeight : String
     , unit : Bow.Unit
+    , forbidden : List String
     }
 
 
@@ -165,6 +167,7 @@ typeBowRules units rules =
             |> List.head
             |> Maybe.map .unit
             |> Maybe.withDefault (Units.drawWeight units)
+    , forbidden = rules.forbidden
     }
 
 
@@ -173,7 +176,7 @@ toBowRules typed =
     let
         check least most =
             if BowRules.isInOrder least most then
-                Ok (BowRules typed.categories least most)
+                Ok (BowRules typed.categories least most typed.forbidden)
 
             else
                 Err "The lowest draw weight cannot be more than the highest."
@@ -357,7 +360,10 @@ bowRulesCard categories typed =
             [ Ui.heading "Allowed bows"
             , Ui.muted "All bows are allowed unless you choose something here. You can choose more than one category."
             ]
-        , Ui.option "Category" (Ui.partChoices categories typed.categories (\chosen -> ChangedBowRules { typed | categories = chosen }))
+        , column [ width fill, spacing 8 ]
+            [ Ui.option "Category" (Ui.partChoices categories typed.categories (\chosen -> ChangedBowRules { typed | categories = chosen }))
+            , Ui.muted "You can add more categories under Your bows."
+            ]
         , column [ width fill, spacing 8 ]
             [ el [ Font.semiBold ] (text "Draw weight")
             , wrappedRow [ spacing 12 ]
@@ -376,7 +382,21 @@ bowRulesCard categories typed =
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
             ]
-        , Ui.muted "You can add more categories under Your bows."
+        , Ui.option "Accessories that are not allowed"
+            (List.map
+                (\kind ->
+                    Ui.choice (List.member kind typed.forbidden)
+                        (ChangedBowRules
+                            { typed
+                                | forbidden =
+                                    -- In the order of the list, so that they read the same.
+                                    List.filter (\other -> (other == kind) /= List.member other typed.forbidden) Accessory.kinds
+                            }
+                        )
+                        kind
+                )
+                Accessory.kinds
+            )
         ]
 
 

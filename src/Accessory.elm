@@ -1,4 +1,4 @@
-module Accessory exposing (Accessory, Shot, decoder, encode, encodeShot, kinds, shotDecoder, toShot)
+module Accessory exposing (Accessory, Shot, decoder, encode, encodeShot, filledDecoder, kinds, shotDecoder, toShot)
 
 {-| What can be attached to a bow, such as a sight.
 -}
@@ -31,9 +31,12 @@ toShot id { name, kind } =
     Shot id name kind
 
 
+{-| Prescribed rounds can forbid these. The names are stored, so they have to stay the
+same.
+-}
 kinds : List String
 kinds =
-    [ "Sight", "Stabilizer", "Rest", "Plunger", "Clicker", "Peep sight", "String", "Limbs", "Grip", "Quiver" ]
+    [ "Sight", "Stabilizer", "Rest", "Plunger", "Clicker", "Peep sight", "String", "Limbs", "Grip", "Quiver", "Weight", "Other" ]
 
 
 encode : Accessory -> List ( String, Encode.Value )

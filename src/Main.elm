@@ -2097,7 +2097,7 @@ formatRow arrow bow customId format =
               else
                 case bow of
                     Just used ->
-                        problem ("Not with " ++ Bow.toString used ++ ": " ++ String.join ", " bowProblems ++ ". Choose another bow above.")
+                        problem ("Not with " ++ Bow.toString used ++ ": " ++ String.join ", " bowProblems ++ ". Choose another bow above, or change this one.")
 
                     Nothing ->
                         problem "Choose the bow you shoot it with first. You can add yours under Your bows on the home page."

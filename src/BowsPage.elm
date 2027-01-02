@@ -414,7 +414,7 @@ accessoryForm messages model { id, accessory } =
             }
         , Ui.option "Type" (List.map kindChoice Accessory.kinds)
         , notesInput accessory.notes (\notes -> change { accessory | notes = notes })
-        , Ui.muted "Only the name is required."
+        , Ui.muted "Only the name is required. Some prescribed rounds also ask for the type."
         , if name == "" then
             Ui.muted "Give the accessory a name to save it."
 
