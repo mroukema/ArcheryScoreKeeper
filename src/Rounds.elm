@@ -632,11 +632,12 @@ mergeById incoming existing =
 6.  Sizes of targets.
 7.  Numbered arrows.
 8.  Colors of numbered arrows, and settings.
+9.  Numbered arrows have only notes, without a description.
 
 -}
 formatVersion : Int
 formatVersion =
-    8
+    9
 
 
 appName : String

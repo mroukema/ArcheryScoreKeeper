@@ -1,6 +1,6 @@
 module ArrowLength exposing (Length, Unit(..), decoder, encode, fromTyped, toString, unitName, units)
 
-{-| How long the shaft of an arrow is.
+{-| How long an arrow is. What exactly is measured is up to the archer.
 -}
 
 import Json.Decode as Decode exposing (Decoder)
