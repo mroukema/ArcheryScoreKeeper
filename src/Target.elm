@@ -1,14 +1,14 @@
-module Target exposing (Face(..), Rules, assumedSize, changeFace, defaultRules, describe, describeFace, distance, elementId, faceName, faces, hasX, isPossibleSize, maxScore, pageToTargetCoordinates, place, ringColor, scoreArrow, sizeLabel, sizeToString, usualSize, usualSizes, targetElement, view, viewBox)
+module Target exposing (Face(..), Rules, assumedSize, changeFace, defaultRules, describe, describeFace, distance, elementId, faceName, faces, hasX, isPossibleSize, maxScore, pageToTargetCoordinates, place, ringColor, scoreArrow, sizeLabel, sizeToString, targetElement, usualSize, usualSizes, view, viewBox)
 
-import Animal exposing (Animal)
-import ArrowType exposing (ArrowType)
+import Arrow.Type exposing (ArrowType)
 import Distance exposing (Distance)
+import Element exposing (Element, px)
 import String exposing (fromFloat)
-import Svg exposing (svg, Attribute, Svg)
-import Svg.Attributes exposing (cx, cy, r, fill, stroke, strokeWidth, d, id)
-import Svg.Attributes as SvgAttr
-import Types exposing (..)
-import Element exposing (Element, px) 
+import Svg exposing (Attribute, Svg, svg)
+import Svg.Attributes as SvgAttr exposing (cx, cy, d, fill, id, r, stroke, strokeWidth)
+import Target.Animal as Animal exposing (Animal)
+import Target.Types exposing (ArrowSpec, FloatPosition, Score, ViewBox)
+
 
 
 --Model
@@ -221,6 +221,12 @@ scoreColors face =
             List.map (\{ score, color } -> { score = score, color = color }) animal.zones
 
 
+type alias Shot =
+    { arrow : ArrowSpec
+    , score : Score
+    }
+
+
 scoreArrow : Rules -> ArrowSpec -> Shot
 scoreArrow rules arrow =
     case (targetFor rules.face).scoring of
@@ -406,6 +412,7 @@ tenRingSpec =
     , TargetRingSpec 1.9 0.1 "#fff535" "black" (Score "X" 10)
     ]
 
+
 fieldTargetSpec : TargetSpec
 fieldTargetSpec =
     [ TargetRingSpec 39.5 0.1 "black" "white" (Score "1" 1)
@@ -415,6 +422,8 @@ fieldTargetSpec =
     , TargetRingSpec 7.5 0.1 "#FFE552" "none" (Score "5" 5)
     , TargetRingSpec 3.5 0.1 "none" "black" (Score "X" 5)
     ]
+
+
 
 -- View
 
@@ -455,6 +464,7 @@ fieldTarget =
     , scoring = Rings fieldTargetSpec
     , viewBox = ViewBox -40 -40 80 80
     }
+
 
 tenRingTarget : Target msg
 tenRingTarget =

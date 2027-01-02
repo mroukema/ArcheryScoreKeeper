@@ -3,8 +3,8 @@ module Bow exposing (Bow, Measure, Quantity(..), Shot, Unit(..), builtInCategori
 {-| The bows of the shooter.
 -}
 
-import Accessory
-import ArrowPart exposing (PartType)
+import Arrow.Part as ArrowPart exposing (PartType)
+import Bow.Accessory as Accessory
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode

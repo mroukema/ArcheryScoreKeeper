@@ -4,12 +4,12 @@ module Units exposing (Units(..), all, bowLength, decoder, describe, distance, d
 too, as archers use both.
 -}
 
-import ArrowLength
+import Arrow.Length as ArrowLength
+import Arrow.Single as SingleArrow
 import Bow
 import Distance
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import SingleArrow
 
 
 {-| `Mixed` is what many archers use.
