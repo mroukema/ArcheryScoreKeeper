@@ -3,7 +3,7 @@ module ArrowRules exposing (ArrowRules, any, decoder, describe, encode, problems
 {-| Which arrows may be used in a prescribed round.
 -}
 
-import ArrowPart exposing (Fletching, Part, Shaft, Tip)
+import ArrowPart exposing (Part(..), PartType)
 import ArrowType exposing (ArrowType)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
@@ -11,16 +11,16 @@ import Json.Encode as Encode
 
 
 {-| Arrows have to meet all of the criteria. A diameter that is exactly the
-limit is allowed. An empty list allows everything, otherwise the arrow has to
-have one of the values in it. With `sameAllRound` the arrows cannot be changed
+limit is allowed. An empty list allows everything, otherwise the part of the
+arrow has to be, or count as, one of the types in it. With `sameAllRound` the arrows cannot be changed
 after the first end.
 -}
 type alias ArrowRules =
     { minDiameter : Maybe Float
     , maxDiameter : Maybe Float
-    , shafts : List Shaft
-    , tips : List Tip
-    , fletchings : List Fletching
+    , shafts : List PartType
+    , tips : List PartType
+    , fletchings : List PartType
     , sameAllRound : Bool
     }
 
@@ -45,21 +45,20 @@ problems rules arrow =
         beyond compare limit =
             Maybe.withDefault False (Maybe.map (compare arrow.diameter) limit)
 
-        wrongPart part allowed value =
-            case value of
-                Just known ->
-                    if List.isEmpty allowed || List.member known allowed then
+        wrongPart part =
+            case ( ArrowPart.allowed part rules, ArrowPart.get part arrow ) of
+                ( [], _ ) ->
+                    []
+
+                ( allowed, Just used ) ->
+                    if List.any (\required -> ArrowPart.accepts required used) allowed then
                         []
 
                     else
-                        [ String.toLower (ArrowPart.nameOf part known) ++ " is not allowed" ]
+                        [ String.toLower used.name ++ " is not allowed" ]
 
-                Nothing ->
-                    if List.isEmpty allowed then
-                        []
-
-                    else
-                        [ String.toLower part.label ++ " not filled in" ]
+                ( _, Nothing ) ->
+                    [ ArrowPart.partId part ++ " not filled in" ]
     in
     List.concat
         [ if beyond (<) rules.minDiameter then
@@ -72,9 +71,7 @@ problems rules arrow =
 
           else
             []
-        , wrongPart ArrowPart.shaft rules.shafts arrow.shaft
-        , wrongPart ArrowPart.tip rules.tips arrow.tip
-        , wrongPart ArrowPart.fletching rules.fletchings arrow.fletching
+        , List.concatMap wrongPart ArrowPart.parts
         ]
 
 
@@ -104,17 +101,15 @@ describe rules =
                 ( Nothing, Nothing ) ->
                     []
 
-        oneOf part allowed =
-            if List.isEmpty allowed then
-                []
+        oneOf part =
+            case ArrowPart.allowed part rules of
+                [] ->
+                    []
 
-            else
-                [ String.toLower part.label ++ ": " ++ String.toLower (String.join " or " (List.map (ArrowPart.nameOf part) allowed)) ]
+                allowed ->
+                    [ ArrowPart.partId part ++ ": " ++ String.toLower (String.join " or " (List.map .name allowed)) ]
     in
-    diameters
-        ++ oneOf ArrowPart.shaft rules.shafts
-        ++ oneOf ArrowPart.tip rules.tips
-        ++ oneOf ArrowPart.fletching rules.fletchings
+    diameters ++ List.concatMap oneOf ArrowPart.parts
 
 
 encode : ArrowRules -> Encode.Value
@@ -126,9 +121,9 @@ encode rules =
     Encode.object
         [ ( "minDiameter", limit rules.minDiameter )
         , ( "maxDiameter", limit rules.maxDiameter )
-        , ( "shafts", Encode.list (ArrowPart.encode ArrowPart.shaft) rules.shafts )
-        , ( "tips", Encode.list (ArrowPart.encode ArrowPart.tip) rules.tips )
-        , ( "fletchings", Encode.list (ArrowPart.encode ArrowPart.fletching) rules.fletchings )
+        , ( "shafts", Encode.list ArrowPart.encode rules.shafts )
+        , ( "tips", Encode.list ArrowPart.encode rules.tips )
+        , ( "fletchings", Encode.list ArrowPart.encode rules.fletchings )
         , ( "sameAllRound", Encode.bool rules.sameAllRound )
         ]
 
@@ -138,12 +133,12 @@ decoder =
     Decode.map6 ArrowRules
         (Decode.field "minDiameter" (Decode.nullable Decode.float))
         (Decode.field "maxDiameter" (Decode.nullable Decode.float))
-        (allowedDecoder "shafts" ArrowPart.shaft)
-        (allowedDecoder "tips" ArrowPart.tip)
-        (allowedDecoder "fletchings" ArrowPart.fletching)
+        (allowedDecoder "shafts" Shaft)
+        (allowedDecoder "tips" Tip)
+        (allowedDecoder "fletchings" Fletching)
         (Decode.field "sameAllRound" Decode.bool)
 
 
-allowedDecoder : String -> Part a -> Decoder (List a)
+allowedDecoder : String -> Part -> Decoder (List PartType)
 allowedDecoder name part =
     Decoding.optional name (Decode.list (ArrowPart.decoder part)) []

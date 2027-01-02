@@ -1,8 +1,9 @@
-module Ui exposing (button, card, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, primaryButton, scoreChip, xLineOption)
+module Ui exposing (button, card, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
 
+import ArrowPart exposing (PartType)
 import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
@@ -174,6 +175,26 @@ option name choices =
         [ el [ Font.semiBold ] (text name)
         , wrappedRow [ spacing 8 ] choices
         ]
+
+
+{-| Any number of types of an arrow part. Chosen ones that are not known, such as
+deleted ones, can still be seen and left out.
+-}
+partChoices : List PartType -> List PartType -> (List PartType -> msg) -> List (Element msg)
+partChoices known chosen toMsg =
+    let
+        isIn types partType =
+            List.any (\other -> other.id == partType.id) types
+
+        toggle partType =
+            if isIn chosen partType then
+                List.filter (\other -> other.id /= partType.id) chosen
+
+            else
+                chosen ++ [ partType ]
+    in
+    List.map (\partType -> choice (isIn chosen partType) (toMsg (toggle partType)) partType.name)
+        (known ++ List.filter (not << isIn known) chosen)
 
 
 {-| Nothing to choose for a target without an X.

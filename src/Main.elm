@@ -1,7 +1,8 @@
 module Main exposing (main)
 
 import Arrow
-import ArrowPart exposing (Fletching, Shaft, Tip)
+import ArrowLength
+import ArrowPart exposing (Part, PartType)
 import ArrowType exposing (ArrowType)
 import Browser
 import Browser.Dom as Dom
@@ -122,6 +123,10 @@ type Msg
     | ChoseArrowForNext ArrowType
     | ChoseArrow ArrowType
     | EditedArrow (Maybe ArrowDraft)
+    | EditedPart (Maybe PartDraft)
+    | SavedPart PartType
+    | CreatedPart PartType Posix
+    | DeletedPart Part PartType
     | SavedArrow ArrowType
     | CreatedArrow ArrowType Posix
     | DeletedArrow String
@@ -162,7 +167,7 @@ type Page
     = Home
     | NewRound
     | BuildPage Draft
-    | ArrowsPage (Maybe ArrowDraft)
+    | ArrowsPage ArrowForms
     | RoundPage OpenRound
 
 
@@ -174,10 +179,35 @@ type alias ArrowDraft =
     , name : String
     , diameter : String
     , length : String
-    , shaft : Maybe Shaft
-    , tip : Maybe Tip
-    , fletching : Maybe Fletching
+    , lengthUnit : ArrowLength.Unit
+    , shaft : Maybe PartType
+    , tip : Maybe PartType
+    , fletching : Maybe PartType
     }
+
+
+{-| A type of shaft, tip or fletching being added, or changed if there is one that
+it replaces.
+-}
+type alias PartDraft =
+    { part : Part
+    , replaced : Maybe PartType
+    , name : String
+    , countsAs : List PartType
+    }
+
+
+{-| The form for a part is shown first. After that the one for arrows continues.
+-}
+type alias ArrowForms =
+    { arrow : Maybe ArrowDraft
+    , part : Maybe PartDraft
+    }
+
+
+noArrowForms : ArrowForms
+noArrowForms =
+    { arrow = Nothing, part = Nothing }
 
 
 {-| A prescribed round being made, or changed if it has an id.
@@ -224,6 +254,7 @@ type Question
     | DeleteRound
     | DeleteFormat
     | DeleteArrow
+    | DeletePart
 
 
 openRound : Record -> OpenRound
@@ -308,7 +339,7 @@ openPage url model =
                 NewRound
 
             else if url == arrowsUrl then
-                ArrowsPage Nothing
+                ArrowsPage noArrowForms
 
             else if url == buildUrl then
                 BuildPage { id = Nothing, form = FormatForm.blank }
@@ -502,7 +533,7 @@ update msg model =
         EditedArrow draft ->
             case model.page of
                 ArrowsPage _ ->
-                    ( { model | page = ArrowsPage draft, confirming = Nothing }, Cmd.none )
+                    ( { model | page = ArrowsPage { arrow = draft, part = Nothing }, confirming = Nothing }, Cmd.none )
 
                 _ ->
                     ( model, Cmd.none )
@@ -511,8 +542,8 @@ update msg model =
             ( model, Task.perform (CreatedArrow arrow) Time.now )
 
         CreatedArrow arrow now ->
-            case model.page of
-                ArrowsPage (Just draft) ->
+            case openArrowDraft model of
+                Just draft ->
                     let
                         store =
                             model.store
@@ -531,9 +562,9 @@ update msg model =
                                 else
                                     store.defaultArrow
                         }
-                        { model | page = ArrowsPage Nothing, confirming = Nothing }
+                        { model | page = ArrowsPage noArrowForms, confirming = Nothing }
 
-                _ ->
+                Nothing ->
                     ( model, Cmd.none )
 
         DeletedArrow id ->
@@ -551,7 +582,43 @@ update msg model =
                         else
                             store.defaultArrow
                 }
-                { model | page = ArrowsPage Nothing, confirming = Nothing }
+                { model | page = ArrowsPage noArrowForms, confirming = Nothing }
+
+        EditedPart draft ->
+            case model.page of
+                ArrowsPage forms ->
+                    ( { model | page = ArrowsPage { forms | part = draft }, confirming = Nothing }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SavedPart partType ->
+            ( model, Task.perform (CreatedPart partType) Time.now )
+
+        CreatedPart partType now ->
+            case model.page of
+                ArrowsPage forms ->
+                    case forms.part of
+                        Just { part, replaced } ->
+                            saveStore (Rounds.savePart now part replaced partType model.store)
+                                { model
+                                    | page =
+                                        ArrowsPage
+                                            { arrow = Maybe.map (ArrowPart.set part (Just partType)) forms.arrow
+                                            , part = Nothing
+                                            }
+                                    , confirming = Nothing
+                                }
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedPart part partType ->
+            saveStore (Rounds.removePart part partType model.store)
+                { model | page = ArrowsPage noArrowForms, confirming = Nothing }
 
         ChoseDefaultArrow id ->
             let
@@ -720,6 +787,16 @@ savedEnd endNumber record =
         |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.positions end))
 
 
+openArrowDraft : Model -> Maybe ArrowDraft
+openArrowDraft model =
+    case model.page of
+        ArrowsPage { arrow } ->
+            arrow
+
+        _ ->
+            Nothing
+
+
 {-| For the round that is about to start.
 -}
 nextArrow : Model -> ArrowType
@@ -778,7 +855,7 @@ describeImport merged =
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
 
         parts =
-            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts
     in
     if List.isEmpty parts then
         "There is nothing in that file."
@@ -895,8 +972,8 @@ view model =
                     ( BuildPage draft, _ ) ->
                         buildPage model draft
 
-                    ( ArrowsPage draft, _ ) ->
-                        arrowsPage model draft
+                    ( ArrowsPage forms, _ ) ->
+                        arrowsPage model forms
 
                     _ ->
                         homePage model
@@ -1074,8 +1151,8 @@ arrowsLink =
 
 {-| To set up arrows and choose the default.
 -}
-arrowsPage : Model -> Maybe ArrowDraft -> Element Msg
-arrowsPage model draft =
+arrowsPage : Model -> ArrowForms -> Element Msg
+arrowsPage model forms =
     let
         custom =
             Dict.values model.store.arrows
@@ -1099,7 +1176,7 @@ arrowsPage model draft =
 
                       else
                         Ui.labelledButton ("Edit " ++ arrow.name)
-                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map String.fromFloat arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
+                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) arrow.length), lengthUnit = Maybe.withDefault ArrowLength.Inches (Maybe.map .unit arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
                             "Edit"
                     , if model.store.defaultArrow == id then
                         el [ padding 12, Font.semiBold ] (text "Default")
@@ -1118,12 +1195,15 @@ arrowsPage model draft =
             (List.map (\{ id, arrow } -> arrowRow (Just id) arrow) custom
                 ++ [ arrowRow Nothing ArrowType.standard ]
             )
-        , case draft of
-            Just open ->
-                arrowForm model open
+        , case ( forms.part, forms.arrow ) of
+            ( Just part, _ ) ->
+                partForm model part
 
-            Nothing ->
-                Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows"
+            ( Nothing, Just arrow ) ->
+                arrowForm model arrow
+
+            ( Nothing, Nothing ) ->
+                column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", lengthUnit = ArrowLength.Inches, shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows", partsCard model.store ]
         ]
 
 
@@ -1131,26 +1211,17 @@ arrowForm : Model -> ArrowDraft -> Element Msg
 arrowForm model draft =
     let
         -- Choosing the same one again clears it.
-        partOption part chosen change =
-            Ui.option part.label
-                (List.map
-                    (\{ value, name } ->
-                        Ui.choice (chosen == Just value)
-                            (EditedArrow
-                                (Just
-                                    (change
-                                        (if chosen == Just value then
-                                            Nothing
+        partOption part =
+            let
+                used =
+                    ArrowPart.get part draft
 
-                                         else
-                                            Just value
-                                        )
-                                    )
-                                )
-                            )
-                            name
-                    )
-                    part.options
+                change types =
+                    EditedArrow (Just (ArrowPart.set part (List.head (List.reverse types)) draft))
+            in
+            Ui.option (ArrowPart.partLabel part)
+                (Ui.partChoices (Rounds.partTypes model.store part) (Maybe.withDefault [] (Maybe.map List.singleton used)) change
+                    ++ [ Ui.labelledButton ("Add a type of " ++ ArrowPart.partId part) (EditedPart (Just (newPart part))) "Other…" ]
                 )
     in
     Ui.card [ spacing 16 ]
@@ -1172,15 +1243,18 @@ arrowForm model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Diameter in mm")
             }
-        , Input.text (width (px 100) :: Ui.decimalInputStyle)
-            { onChange = \length -> EditedArrow (Just { draft | length = length })
-            , text = draft.length
-            , placeholder = Nothing
-            , label = Input.labelAbove [ Font.semiBold ] (text "Shaft length in inches")
-            }
-        , partOption ArrowPart.shaft draft.shaft (\shaft -> { draft | shaft = shaft })
-        , partOption ArrowPart.tip draft.tip (\tip -> { draft | tip = tip })
-        , partOption ArrowPart.fletching draft.fletching (\fletching -> { draft | fletching = fletching })
+        , Ui.option "Shaft length"
+            (Input.text (width (px 100) :: Ui.decimalInputStyle)
+                { onChange = \length -> EditedArrow (Just { draft | length = length })
+                , text = draft.length
+                , placeholder = Nothing
+                , label = Input.labelHidden "Shaft length"
+                }
+                :: List.map
+                    (\unit -> Ui.choice (draft.lengthUnit == unit) (EditedArrow (Just { draft | lengthUnit = unit })) (ArrowLength.unitName unit))
+                    ArrowLength.units
+            )
+        , column [ width fill, spacing 16 ] (List.map partOption ArrowPart.parts)
         , Ui.muted "Only the name and diameter are required. Some prescribed rounds also ask for the shaft, tip or fletching."
         , case ArrowType.fromTyped draft of
             Ok arrow ->
@@ -1200,6 +1274,136 @@ arrowForm model draft =
 
             ( Nothing, _ ) ->
                 Ui.button (EditedArrow Nothing) "Cancel"
+        ]
+
+
+newPart : Part -> PartDraft
+newPart part =
+    { part = part, replaced = Nothing, name = "", countsAs = [] }
+
+
+{-| The types of shafts, tips and fletchings that the user added.
+-}
+partsCard : Store -> Element Msg
+partsCard store =
+    let
+        partRow { part, partType } =
+            let
+                known =
+                    Rounds.partTypes store part
+
+                names =
+                    List.map (ArrowPart.nameOfId known) partType.countsAs
+            in
+            row
+                [ width fill
+                , padding 12
+                , spacing 8
+                , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+                , Border.color Ui.colors.line
+                ]
+                [ column [ width fill, spacing 6 ]
+                    [ paragraph [ Font.semiBold ] [ text partType.name ]
+                    , Ui.muted <|
+                        ArrowPart.partLabel part
+                            ++ (if List.isEmpty names then
+                                    ", matches only its own name"
+
+                                else
+                                    ", also counts as " ++ String.toLower (String.join ", " names)
+                               )
+                    ]
+                , Ui.labelledButton ("Edit " ++ partType.name)
+                    (EditedPart
+                        (Just
+                            { part = part
+                            , replaced = Just partType
+                            , name = partType.name
+                            , countsAs = List.map (\id -> PartType id (ArrowPart.nameOfId known id) []) partType.countsAs
+                            }
+                        )
+                    )
+                    "Edit"
+                ]
+    in
+    Ui.card [ padding 0, spacing 0, Element.clip ]
+        (column [ width fill, padding 12, spacing 12 ]
+            [ Ui.heading "Your own types"
+            , Ui.muted "Shafts, tips and fletchings that are not in the app's lists."
+            , Ui.button (EditedPart (Just (newPart ArrowPart.Shaft))) "Add a type"
+            ]
+            :: List.map partRow (Dict.values store.parts)
+        )
+
+
+partForm : Model -> PartDraft -> Element Msg
+partForm model draft =
+    let
+        known =
+            Rounds.partTypes model.store draft.part
+
+        isReplaced partType =
+            Maybe.map .id draft.replaced == Just partType.id
+
+        others =
+            List.filter (not << isReplaced) known
+
+        name =
+            String.join " " (String.words draft.name)
+    in
+    Ui.card [ spacing 16 ]
+        [ Ui.heading <|
+            if draft.replaced == Nothing then
+                "Add a type"
+
+            else
+                "Edit " ++ ArrowPart.partId draft.part ++ " type"
+        , if draft.replaced == Nothing then
+            Ui.option "Part"
+                (List.map
+                    (\part -> Ui.choice (draft.part == part) (EditedPart (Just { draft | part = part, countsAs = [] })) (ArrowPart.partLabel part))
+                    ArrowPart.parts
+                )
+
+          else
+            none
+        , Input.text Ui.inputStyle
+            { onChange = \typed -> EditedPart (Just { draft | name = typed })
+            , text = draft.name
+            , placeholder = Nothing
+            , label = Input.labelAbove [ Font.semiBold ] (text "Name")
+            }
+        , Ui.option "Also counts as"
+            (Ui.partChoices others draft.countsAs (\countsAs -> EditedPart (Just { draft | countsAs = countsAs })))
+        , Ui.muted <|
+            if List.isEmpty draft.countsAs then
+                "Only rounds that ask for this name, or allow anything, will accept it."
+
+            else
+                "Rounds that allow " ++ String.toLower (String.join " or " (List.map .name draft.countsAs)) ++ " will accept it too."
+        , if name == "" then
+            Ui.muted "Give the type a name to save it."
+
+          else if String.length name > 20 then
+            Ui.muted "The name can have up to 20 characters."
+
+          else if List.any (\other -> ArrowPart.normalize other.name == ArrowPart.normalize name) others then
+            Ui.muted "There already is a type with this name."
+
+          else
+            Ui.primaryButton (SavedPart (ArrowPart.custom name (List.map .id draft.countsAs))) "Save type"
+        , case ( draft.replaced, model.confirming ) of
+            ( Just partType, Just DeletePart ) ->
+                questionCard "Delete this type? Arrows and rounds that use it keep it." (DeletedPart draft.part partType) "Delete"
+
+            ( Just _, _ ) ->
+                wrappedRow [ spacing 8 ]
+                    [ Ui.button (EditedPart Nothing) "Cancel"
+                    , Ui.dangerButton (Asked DeletePart) "Delete type"
+                    ]
+
+            ( Nothing, _ ) ->
+                Ui.button (EditedPart Nothing) "Cancel"
         ]
 
 
@@ -1315,7 +1519,7 @@ buildPage model draft =
 
             else
                 "Edit prescribed round"
-        , Element.map FormMsg (FormatForm.view draft.form)
+        , Element.map FormMsg (FormatForm.view (Rounds.partTypes model.store) draft.form)
         , case FormatForm.toFormat draft.form of
             Ok format ->
                 Ui.primaryButton (SavedFormat format) "Save prescribed round"

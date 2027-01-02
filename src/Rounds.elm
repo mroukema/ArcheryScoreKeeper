@@ -1,10 +1,11 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
 format.
 -}
 
+import ArrowPart exposing (Part, PartType)
 import ArrowRules
 import ArrowType exposing (ArrowType)
 import Decoding
@@ -29,12 +30,13 @@ type alias Store =
     , formats : Dict String CustomFormat
     , arrows : Dict String CustomArrow
     , defaultArrow : Maybe String
+    , parts : Dict String CustomPart
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -75,6 +77,142 @@ type alias CustomArrow =
     { id : String
     , updated : Posix
     , arrow : ArrowType
+    }
+
+
+{-| A type of shaft, tip or fletching that the user added.
+-}
+type alias CustomPart =
+    { id : String
+    , updated : Posix
+    , part : Part
+    , partType : PartType
+    }
+
+
+customPart : Posix -> Part -> PartType -> CustomPart
+customPart updated part partType =
+    { id = partKey part partType
+    , updated = updated
+    , part = part
+    , partType = partType
+    }
+
+
+partKey : Part -> PartType -> String
+partKey part partType =
+    ArrowPart.partId part ++ "/" ++ partType.id
+
+
+{-| The ones of the app, and then the user's own by name.
+-}
+partTypes : Store -> Part -> List PartType
+partTypes store part =
+    ArrowPart.builtIn part
+        ++ (Dict.values store.parts
+                |> List.filter (\item -> item.part == part)
+                |> List.map .partType
+                |> List.sortBy (.name >> String.toLower)
+           )
+
+
+{-| Add a type, or change the one that it replaces everywhere it is used. Even
+in the rounds, since it makes no difference for their scores.
+-}
+savePart : Posix -> Part -> Maybe PartType -> PartType -> Store -> Store
+savePart now part replaced partType store =
+    let
+        changed =
+            case replaced of
+                Just old ->
+                    replacePart (always now) part old.id partType (removePart part old store)
+
+                Nothing ->
+                    store
+    in
+    -- Arrows also have copies of types that count as this one.
+    updateCopies (always now)
+        { changed | parts = Dict.insert (partKey part partType) (customPart now part partType) changed.parts }
+
+
+{-| Let everything use the types as they are in the store.
+-}
+updateCopies : (Posix -> Posix) -> Store -> Store
+updateCopies touch store =
+    List.foldl (\{ part, partType } -> replacePart touch part partType.id partType) store (Dict.values store.parts)
+
+
+{-| Arrows and rounds that use the type keep their copy.
+-}
+removePart : Part -> PartType -> Store -> Store
+removePart part partType store =
+    { store | parts = Dict.remove (partKey part partType) store.parts }
+
+
+{-| `touch` gives the new time of the last change for what was changed.
+-}
+replacePart : (Posix -> Posix) -> Part -> String -> PartType -> Store -> Store
+replacePart touch part oldId partType store =
+    let
+        replace used =
+            if used.id == oldId then
+                partType
+
+            else
+                used
+
+        inArrow =
+            ArrowPart.mapPart part replace
+
+        inFormat format =
+            { format | arrowRules = ArrowPart.mapAllowed part replace format.arrowRules }
+
+        inRecord record =
+            { record
+                | arrow = inArrow record.arrow
+                , kind =
+                    case record.kind of
+                        Free ->
+                            Free
+
+                        Prescribed format ->
+                            Prescribed (inFormat format)
+            }
+
+        inPart item =
+            if item.part == part then
+                let
+                    other =
+                        item.partType
+
+                    replaceId id =
+                        if id == oldId then
+                            partType.id
+
+                        else
+                            id
+                in
+                { item | partType = { other | countsAs = List.map replaceId other.countsAs } }
+
+            else
+                item
+
+        change inItem item =
+            let
+                changed =
+                    inItem item
+            in
+            if changed == item then
+                item
+
+            else
+                { changed | updated = touch item.updated }
+    in
+    { store
+        | arrows = Dict.map (\_ -> change (\item -> { item | arrow = inArrow item.arrow })) store.arrows
+        , formats = Dict.map (\_ -> change (\item -> { item | format = inFormat item.format })) store.formats
+        , parts = Dict.map (\_ -> change inPart) store.parts
+        , rounds = Dict.map (\_ -> inRecord) store.rounds
     }
 
 
@@ -227,6 +365,7 @@ type alias Merged =
     , rounds : Counts
     , formats : Counts
     , arrows : Counts
+    , parts : Counts
     }
 
 
@@ -253,6 +392,9 @@ merge incoming existing =
         ( arrows, arrowCounts ) =
             mergeById incoming.arrows existing.arrows
 
+        ( parts, partCounts ) =
+            mergeById incoming.parts existing.parts
+
         chosenArrow =
             if existing.defaultArrow == Nothing then
                 incoming.defaultArrow
@@ -260,7 +402,8 @@ merge incoming existing =
             else
                 existing.defaultArrow
     in
-    Merged (Store rounds formats arrows chosenArrow) roundCounts formatCounts arrowCounts
+    -- Both may have used a different version of the same type.
+    Merged (updateCopies identity (Store rounds formats arrows chosenArrow parts)) roundCounts formatCounts arrowCounts partCounts
 
 
 mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
@@ -290,7 +433,7 @@ mergeById incoming existing =
 1.  Only rounds, each with one target and number of arrows for all its ends.
 2.  Free shoots and prescribed rounds, with one target for all ends.
 3.  Distances, animal targets, and prescribed rounds in stages.
-4.  Types of arrows.
+4.  Types of arrows and their parts.
 
 -}
 formatVersion : Int
@@ -313,6 +456,7 @@ encode store =
             , ( "formats", Encode.list encodeCustomFormat (Dict.values store.formats) )
             , ( "arrows", Encode.list encodeCustomArrow (Dict.values store.arrows) )
             , ( "defaultArrow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultArrow) )
+            , ( "arrowParts", Encode.list encodeCustomPart (Dict.values store.parts) )
             ]
 
 
@@ -357,6 +501,15 @@ encodeCustomArrow { id, updated, arrow } =
         [ ( "id", Encode.string id )
         , ( "updated", encodeTime updated )
         , ( "arrow", ArrowType.encode arrow )
+        ]
+
+
+encodeCustomPart : CustomPart -> Encode.Value
+encodeCustomPart { updated, part, partType } =
+    Encode.object
+        [ ( "part", Encode.string (ArrowPart.partId part) )
+        , ( "updated", encodeTime updated )
+        , ( "type", ArrowPart.encode partType )
         ]
 
 
@@ -416,11 +569,12 @@ decode json =
 
 storeDecoder : Decoder Format -> Decoder Store
 storeDecoder decodeFormat =
-    Decode.map4 Store
+    Decode.map5 Store
         (Decode.field "rounds" (byId (recordDecoder decodeFormat)))
         (Decode.field "formats" (byId (customFormatDecoder decodeFormat)))
         (Decoding.optional "arrows" (byId customArrowDecoder) Dict.empty)
         (Decoding.optional "defaultArrow" (Decode.nullable Decode.string) Nothing)
+        (Decoding.optional "arrowParts" (byId customPartDecoder) Dict.empty)
 
 
 versionDecoder : Decoder Int
@@ -463,6 +617,17 @@ customArrowDecoder =
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
         (Decode.field "arrow" ArrowType.decoder)
+
+
+customPartDecoder : Decoder CustomPart
+customPartDecoder =
+    Decode.field "part" ArrowPart.partDecoder
+        |> Decode.andThen
+            (\part ->
+                Decode.map2 (\updated partType -> customPart updated part partType)
+                    (Decode.field "updated" timeDecoder)
+                    (Decode.field "type" (ArrowPart.decoder part))
+            )
 
 
 customFormatDecoder : Decoder Format -> Decoder CustomFormat

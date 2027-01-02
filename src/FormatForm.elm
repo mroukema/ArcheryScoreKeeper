@@ -3,7 +3,7 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
-import ArrowPart exposing (Fletching, Shaft, Tip)
+import ArrowPart exposing (PartType)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
 import DistanceField
@@ -31,9 +31,9 @@ type alias Model =
 type alias TypedArrowRules =
     { minDiameter : String
     , maxDiameter : String
-    , shafts : List Shaft
-    , tips : List Tip
-    , fletchings : List Fletching
+    , shafts : List PartType
+    , tips : List PartType
+    , fletchings : List PartType
     , sameAllRound : Bool
     }
 
@@ -228,8 +228,10 @@ number most typed =
             )
 
 
-view : Model -> Element Msg
-view model =
+{-| `partTypes` are the types of a part that can be chosen.
+-}
+view : (ArrowPart.Part -> List PartType) -> Model -> Element Msg
+view partTypes model =
     let
         single =
             List.length model.parts == 1
@@ -255,7 +257,7 @@ view model =
                 model.parts
             ++ [ Ui.muted "For a mix of targets or distances, add more parts."
                , Ui.button Added "Add another part"
-               , arrowRulesCard model.arrows
+               , arrowRulesCard partTypes model.arrows
                , Ui.muted <|
                     case toFormat model of
                         Ok format ->
@@ -267,8 +269,8 @@ view model =
         )
 
 
-arrowRulesCard : TypedArrowRules -> Element Msg
-arrowRulesCard typed =
+arrowRulesCard : (ArrowPart.Part -> List PartType) -> TypedArrowRules -> Element Msg
+arrowRulesCard partTypes typed =
     let
         diameterInput label value change =
             Input.text (width (px 90) :: Ui.decimalInputStyle)
@@ -279,21 +281,15 @@ arrowRulesCard typed =
                 }
 
         -- Any number of them can be chosen.
-        allowed part chosen change =
-            Ui.option part.label
-                (List.map
-                    (\{ value, name } ->
-                        Ui.choice (List.member value chosen) (ChangedArrowRules (change (toggle value chosen))) name
-                    )
-                    part.options
-                )
+        allowedOption part =
+            let
+                chosen =
+                    ArrowPart.allowed part typed
 
-        toggle value chosen =
-            if List.member value chosen then
-                List.filter ((/=) value) chosen
-
-            else
-                chosen ++ [ value ]
+                change types =
+                    ChangedArrowRules (ArrowPart.setAllowed part types typed)
+            in
+            Ui.option (ArrowPart.partLabel part) (Ui.partChoices (partTypes part) chosen change)
     in
     Ui.card [ spacing 20 ]
         [ column [ width fill, spacing 8 ]
@@ -313,9 +309,8 @@ arrowRulesCard typed =
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
             ]
-        , allowed ArrowPart.shaft typed.shafts (\shafts -> { typed | shafts = shafts })
-        , allowed ArrowPart.tip typed.tips (\tips -> { typed | tips = tips })
-        , allowed ArrowPart.fletching typed.fletchings (\fletchings -> { typed | fletchings = fletchings })
+        , column [ width fill, spacing 20 ] (List.map allowedOption ArrowPart.parts)
+        , Ui.muted "You can add more types under Your arrows."
         , Ui.option "Changing arrows after the first end"
             [ Ui.choice (not typed.sameAllRound) (ChangedArrowRules { typed | sameAllRound = False }) "Allowed"
             , Ui.choice typed.sameAllRound (ChangedArrowRules { typed | sameAllRound = True }) "Not allowed"

@@ -1,111 +1,259 @@
-module ArrowPart exposing (Fletching(..), Part, Shaft(..), Tip(..), decoder, encode, fletching, nameOf, shaft, tip)
+module ArrowPart exposing (Part(..), PartType, accepts, allowed, builtIn, custom, decoder, encode, get, mapAllowed, mapPart, nameOfId, normalize, partDecoder, partId, partLabel, parts, set, setAllowed)
 
-{-| What an arrow is made of.
+{-| What an arrow is made of. The user can add types of each part.
 -}
 
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
-type Shaft
-    = Wood
-    | Aluminum
-    | CarbonFiber
-    | CarbonComposite
-    | Fiberglass
+type Part
+    = Shaft
+    | Tip
+    | Fletching
 
 
-type Tip
-    = FieldPoint
-    | TargetPoint
-    | Broadhead
-    | Blunt
-    | Judo
+parts : List Part
+parts =
+    [ Shaft, Tip, Fletching ]
 
 
-type Fletching
-    = Feather
-    | FluFlu
-    | PlasticVane
-    | Aerovane
-    | SpinVane
-    | BareShaft
+partLabel : Part -> String
+partLabel part =
+    case part of
+        Shaft ->
+            "Shaft"
+
+        Tip ->
+            "Tip"
+
+        Fletching ->
+            "Fletching"
 
 
-{-| Everything one part of an arrow can be. The ids are stored, so they have to
-stay the same.
+partId : Part -> String
+partId =
+    partLabel >> String.toLower
+
+
+{-| One kind of shaft, tip or fletching. `countsAs` has the ids of other types
+that it is accepted for as well. Everything that uses a type has its own copy.
 -}
-type alias Part a =
-    { label : String
-    , options : List { value : a, id : String, name : String }
+type alias PartType =
+    { id : String
+    , name : String
+    , countsAs : List String
     }
 
 
-shaft : Part Shaft
-shaft =
-    { label = "Shaft"
-    , options =
-        [ { value = Wood, id = "wood", name = "Wood" }
-        , { value = Aluminum, id = "aluminum", name = "Aluminum" }
-        , { value = CarbonFiber, id = "carbonFiber", name = "Carbon fiber" }
-        , { value = CarbonComposite, id = "carbonComposite", name = "Carbon composite" }
-        , { value = Fiberglass, id = "fiberglass", name = "Fiberglass" }
-        ]
+{-| The ids are stored, so they have to stay the same.
+-}
+builtIn : Part -> List PartType
+builtIn part =
+    List.map (\( id, name ) -> PartType id name []) <|
+        case part of
+            Shaft ->
+                [ ( "wood", "Wood" )
+                , ( "aluminum", "Aluminum" )
+                , ( "carbonFiber", "Carbon fiber" )
+                , ( "carbonComposite", "Carbon composite" )
+                , ( "fiberglass", "Fiberglass" )
+                ]
+
+            Tip ->
+                [ ( "fieldPoint", "Field point" )
+                , ( "targetPoint", "Target point" )
+                , ( "broadhead", "Broadhead" )
+                , ( "blunt", "Blunt" )
+                , ( "judo", "Judo" )
+                ]
+
+            Fletching ->
+                [ ( "feather", "Feather" )
+                , ( "fluFlu", "Flu-flu" )
+                , ( "plasticVane", "Plastic vane" )
+                , ( "aerovane", "Aerovane" )
+                , ( "spinVane", "Spin vane" )
+                , ( "bareShaft", "Bare shaft" )
+                ]
+
+
+customPrefix : String
+customPrefix =
+    "custom:"
+
+
+{-| The name is what identifies a type of the user, so that the same type made
+on two devices matches.
+-}
+custom : String -> List String -> PartType
+custom name countsAs =
+    { id = customPrefix ++ normalize name
+    , name = name
+    , countsAs = countsAs
     }
 
 
-tip : Part Tip
-tip =
-    { label = "Tip"
-    , options =
-        [ { value = FieldPoint, id = "fieldPoint", name = "Field point" }
-        , { value = TargetPoint, id = "targetPoint", name = "Target point" }
-        , { value = Broadhead, id = "broadhead", name = "Broadhead" }
-        , { value = Blunt, id = "blunt", name = "Blunt" }
-        , { value = Judo, id = "judo", name = "Judo" }
-        ]
-    }
+{-| Capitals and extra spaces do not make a name different.
+-}
+normalize : String -> String
+normalize =
+    String.words >> String.join " " >> String.toLower
 
 
-fletching : Part Fletching
-fletching =
-    { label = "Fletching"
-    , options =
-        [ { value = Feather, id = "feather", name = "Feather" }
-        , { value = FluFlu, id = "fluFlu", name = "Flu-flu" }
-        , { value = PlasticVane, id = "plasticVane", name = "Plastic vane" }
-        , { value = Aerovane, id = "aerovane", name = "Aerovane" }
-        , { value = SpinVane, id = "spinVane", name = "Spin vane" }
-        , { value = BareShaft, id = "bareShaft", name = "Bare shaft" }
-        ]
-    }
-
-
-nameOf : Part a -> a -> String
-nameOf part value =
-    List.filter (\option -> option.value == value) part.options
+{-| For a type that is not among the known ones, such as a deleted one.
+-}
+nameOfId : List PartType -> String -> String
+nameOfId known id =
+    List.filter (\partType -> partType.id == id) known
         |> List.head
         |> Maybe.map .name
-        |> Maybe.withDefault ""
+        |> Maybe.withDefault
+            (if String.startsWith customPrefix id then
+                String.dropLeft (String.length customPrefix) id
+
+             else
+                id
+            )
 
 
-encode : Part a -> a -> Encode.Value
-encode part value =
-    List.filter (\option -> option.value == value) part.options
-        |> List.head
-        |> Maybe.map (.id >> Encode.string)
-        |> Maybe.withDefault Encode.null
+{-| Whether an arrow with the second type may be used where the first is
+required.
+-}
+accepts : PartType -> PartType -> Bool
+accepts required used =
+    required.id == used.id || List.member required.id used.countsAs
 
 
-decoder : Part a -> Decoder a
+
+-- The parts of an arrow
+
+
+get : Part -> { a | shaft : b, tip : b, fletching : b } -> b
+get part arrow =
+    case part of
+        Shaft ->
+            arrow.shaft
+
+        Tip ->
+            arrow.tip
+
+        Fletching ->
+            arrow.fletching
+
+
+set : Part -> b -> { a | shaft : b, tip : b, fletching : b } -> { a | shaft : b, tip : b, fletching : b }
+set part value arrow =
+    case part of
+        Shaft ->
+            { arrow | shaft = value }
+
+        Tip ->
+            { arrow | tip = value }
+
+        Fletching ->
+            { arrow | fletching = value }
+
+
+mapPart : Part -> (b -> b) -> { a | shaft : Maybe b, tip : Maybe b, fletching : Maybe b } -> { a | shaft : Maybe b, tip : Maybe b, fletching : Maybe b }
+mapPart part change arrow =
+    set part (Maybe.map change (get part arrow)) arrow
+
+
+
+-- The types that a round allows
+
+
+allowed : Part -> { a | shafts : b, tips : b, fletchings : b } -> b
+allowed part rules =
+    case part of
+        Shaft ->
+            rules.shafts
+
+        Tip ->
+            rules.tips
+
+        Fletching ->
+            rules.fletchings
+
+
+setAllowed : Part -> b -> { a | shafts : b, tips : b, fletchings : b } -> { a | shafts : b, tips : b, fletchings : b }
+setAllowed part value rules =
+    case part of
+        Shaft ->
+            { rules | shafts = value }
+
+        Tip ->
+            { rules | tips = value }
+
+        Fletching ->
+            { rules | fletchings = value }
+
+
+mapAllowed : Part -> (b -> b) -> { a | shafts : List b, tips : List b, fletchings : List b } -> { a | shafts : List b, tips : List b, fletchings : List b }
+mapAllowed part change rules =
+    setAllowed part (List.map change (allowed part rules)) rules
+
+
+
+-- Saving
+
+
+encode : PartType -> Encode.Value
+encode { id, name, countsAs } =
+    if String.startsWith customPrefix id then
+        Encode.object
+            [ ( "name", Encode.string name )
+            , ( "countsAs", Encode.list Encode.string countsAs )
+            ]
+
+    else
+        Encode.string id
+
+
+decoder : Part -> Decoder PartType
 decoder part =
+    let
+        isKnown id =
+            List.any (\partType -> partType.id == id) (builtIn part)
+
+        builtInDecoder =
+            Decode.string
+                |> Decode.andThen
+                    (\id ->
+                        case List.filter (\partType -> partType.id == id) (builtIn part) of
+                            partType :: _ ->
+                                Decode.succeed partType
+
+                            [] ->
+                                Decode.fail ("Unknown " ++ partId part ++ " " ++ id)
+                    )
+
+        customDecoder =
+            Decode.map2 custom
+                (Decode.field "name" Decode.string)
+                (Decode.field "countsAs" (Decode.list Decode.string))
+                |> Decode.andThen
+                    (\partType ->
+                        if normalize partType.name /= "" && List.all (\id -> isKnown id || String.startsWith customPrefix id) partType.countsAs then
+                            Decode.succeed partType
+
+                        else
+                            Decode.fail ("Unexpected " ++ partId part)
+                    )
+    in
+    Decode.oneOf [ builtInDecoder, customDecoder ]
+
+
+partDecoder : Decoder Part
+partDecoder =
     Decode.string
         |> Decode.andThen
             (\id ->
-                case List.filter (\option -> option.id == id) part.options of
-                    option :: _ ->
-                        Decode.succeed option.value
+                case List.filter (\part -> partId part == id) parts of
+                    part :: _ ->
+                        Decode.succeed part
 
                     [] ->
-                        Decode.fail ("Unknown " ++ part.label ++ " " ++ id)
+                        Decode.fail ("Unknown part " ++ id)
             )
