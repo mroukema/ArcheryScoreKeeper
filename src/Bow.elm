@@ -1,4 +1,4 @@
-module Bow exposing (Bow, Measure, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toFullString, toPounds, toShot, toString, unitName, units)
+module Bow exposing (Bow, Measure, Preset, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toFullString, toPounds, toShot, toString, unitName, units)
 
 {-| The bows of the shooter.
 -}
@@ -21,6 +21,16 @@ type alias Bow =
     , length : Maybe Measure
     , braceHeight : Maybe Measure
     , notes : String
+    , accessories : List String
+    , presets : List Preset
+    }
+
+
+{-| A set of accessories to swap to quickly, by their ids. Names are unique for a
+bow.
+-}
+type alias Preset =
+    { name : String
     , accessories : List String
     }
 
@@ -255,7 +265,16 @@ encode bow =
     , ( "braceHeight", orNull encodeMeasure bow.braceHeight )
     , ( "notes", Encode.string bow.notes )
     , ( "accessories", Encode.list Encode.string bow.accessories )
+    , ( "presets", Encode.list encodePreset bow.presets )
     ]
+
+
+encodePreset : Preset -> Encode.Value
+encodePreset { name, accessories } =
+    Encode.object
+        [ ( "name", Encode.string name )
+        , ( "accessories", Encode.list Encode.string accessories )
+        ]
 
 
 encodeShot : Shot -> Encode.Value
@@ -294,6 +313,14 @@ decoder =
         (Decoding.optional "braceHeight" (Decode.nullable (measureDecoder BraceHeight)) Nothing)
         (Decode.field "notes" Decode.string)
         (Decoding.optional "accessories" (Decode.list Decode.string) [])
+        |> Decode.map2 (|>) (Decoding.optional "presets" (Decode.list presetDecoder) [])
+
+
+presetDecoder : Decoder Preset
+presetDecoder =
+    Decode.map2 Preset
+        nameDecoder
+        (Decode.field "accessories" (Decode.list Decode.string))
 
 
 shotDecoder : Decoder Shot
@@ -313,7 +340,7 @@ nameDecoder =
         |> Decode.andThen
             (\name ->
                 if String.trim name == "" then
-                    Decode.fail "A bow without a name"
+                    Decode.fail "A bow or preset without a name"
 
                 else
                     Decode.succeed name

@@ -169,6 +169,8 @@ type Msg
     | ChoseBowForNext (Maybe String)
     | ChoseBow (Maybe String)
     | UsedBowForAll
+    | AttachedPreset Bow.Shot
+    | ChosePreset Bow.Shot
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
     | OpenedEnd Int
@@ -955,9 +957,16 @@ update msg model =
                             -- It is most likely for the bow being added or changed.
                             attach draft =
                                 { draft | accessories = draft.accessories ++ [ id ] }
+
+                            attached =
+                                if page.preset == Nothing then
+                                    { page | draft = Maybe.map attach page.draft }
+
+                                else
+                                    { page | preset = Maybe.map attach page.preset }
                         in
                         saveStore (Rounds.saveAccessory (CustomAccessory id now accessory) model.store)
-                            { model | page = BowsPage { page | draft = Maybe.map attach page.draft, accessory = Nothing, deleting = False } }
+                            { model | page = BowsPage { attached | accessory = Nothing, deleting = False } }
 
                 _ ->
                     ( model, Cmd.none )
@@ -987,6 +996,23 @@ update msg model =
 
                     else
                         ( model, Cmd.none )
+
+        AttachedPreset bow ->
+            saveStore (Rounds.attach model.now bow model.store) model
+
+        ChosePreset bow ->
+            withRound model <|
+                \open record ->
+                    if record.finished || not (Rounds.allowsBow record.kind (Just bow)) then
+                        ( model, Cmd.none )
+
+                    else if open.editing /= Nothing then
+                        -- Only what was on the bow for that end.
+                        ( { model | page = RoundPage { open | bow = Just bow } }, Cmd.none )
+
+                    else
+                        saveRecord { record | bow = Just bow }
+                            { model | page = RoundPage { open | bow = Just bow }, store = Rounds.attach model.now bow model.store }
 
         UsedBowForAll ->
             withRound model <|
@@ -1607,6 +1633,7 @@ bowsPage model page =
                 , saved = SavedBow
                 , deleted = DeletedBow
                 , choseDefault = ChoseDefaultBow
+                , chosePreset = AttachedPreset
                 , savedType = SavedType
                 , deletedType = DeletedType
                 , savedAccessory = SavedAccessory
@@ -1652,6 +1679,33 @@ bowOption known toMsg used =
             Nothing ->
                 none
         ]
+
+
+{-| To swap between the presets of the bow that the round allows.
+-}
+presetOption : Store -> Kind -> (Bow.Shot -> Msg) -> Maybe Bow.Shot -> Element Msg
+presetOption store kind toMsg used =
+    let
+        presets =
+            Maybe.map (Rounds.presetsFor store) used
+                |> Maybe.withDefault []
+                |> List.filter (.bow >> Just >> Rounds.allowsBow kind)
+    in
+    if List.isEmpty presets then
+        none
+
+    else
+        column [ width fill, spacing 8 ]
+            [ Ui.option "Accessories"
+                (List.map (\{ name, bow, isOn } -> Ui.choice isOn (toMsg bow) name) presets)
+            , Ui.muted <|
+                case Maybe.withDefault [] (Maybe.map .accessories used) of
+                    [] ->
+                        "Nothing attached"
+
+                    attached ->
+                        "With " ++ String.join ", " (List.map .name attached)
+            ]
 
 
 bowName : Maybe Bow.Shot -> String
@@ -2041,6 +2095,7 @@ newRoundPage model =
           else
             Ui.card []
                 [ bowOption (allBows model.store) ChoseBowForNext (nextBow model)
+                , presetOption model.store Free AttachedPreset (nextBow model)
                 , bowsLink
                 ]
         , Ui.card []
@@ -2441,6 +2496,7 @@ setupCard store open record typed =
         , if bowIsOpen store open record then
             column [ width fill, spacing 8 ]
                 [ bowOption (List.filter (Rounds.allowsBow record.kind) (allBows store)) ChoseBow open.bow
+                , presetOption store record.kind ChosePreset open.bow
                 , Ui.muted <|
                     if record.kind /= Free then
                         "A prescribed round is shot with one bow, so another bow is for the whole round. Changes to the same bow are for the current end and the ones after it."
