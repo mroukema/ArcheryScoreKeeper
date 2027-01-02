@@ -13,7 +13,7 @@ import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Rounds exposing (CustomBow, Store, TypeOf(..))
+import Store exposing (CustomBow, Store, TypeOf(..))
 import Ui
 import Units
 
@@ -169,7 +169,7 @@ view messages store model =
             Bow "" Nothing Nothing Nothing Nothing Nothing "" [] []
 
         bows =
-            Rounds.bowChoices store
+            Store.bowChoices store
     in
     (case model.section of
         Bows ->
@@ -229,11 +229,11 @@ bowRow messages store canSwap { id, bow } =
             init Bows
 
         shot =
-            Rounds.bowFor store (Just id)
+            Store.bowFor store (Just id)
 
         presets =
             if canSwap then
-                Maybe.withDefault [] (Maybe.map (Rounds.presetsFor store) shot)
+                Maybe.withDefault [] (Maybe.map (Store.presetsFor store) shot)
 
             else
                 []
@@ -315,7 +315,7 @@ form messages store model draft =
 
         -- Choosing the same one again clears it.
         , Ui.option "Category"
-            (Ui.partChoices (Rounds.typesOf BowCategory store)
+            (Ui.partChoices (Store.typesOf BowCategory store)
                 (Maybe.withDefault [] (Maybe.map List.singleton draft.category))
                 (\chosen -> change { draft | category = List.head (List.reverse chosen) })
                 ++ [ Ui.labelledButton "Add a category" (messages.changed { model | typeDraft = Just (newType BowCategory), deleting = False }) "Other…" ]
@@ -391,7 +391,7 @@ accessoryOption messages store model chosen toMsg =
     Ui.option "Accessories"
         (List.map
             (\{ id, accessory } -> Ui.choice (List.member id chosen) (toMsg (toggle id)) accessory.name)
-            (Rounds.accessoryChoices store)
+            (Store.accessoryChoices store)
             ++ [ Ui.labelledButton "Add an accessory" (messages.changed { model | accessory = Just newAccessory, deleting = False }) "Add…" ]
         )
 
@@ -412,7 +412,7 @@ knownAccessories store { accessories } =
     List.filter (\id -> Dict.member id store.accessories) accessories
 
 
-editPreset : Messages msg -> Store -> Model -> Rounds.CustomPreset -> msg
+editPreset : Messages msg -> Store -> Model -> Store.CustomPreset -> msg
 editPreset messages store model { id, preset } =
     messages.changed
         { model
@@ -421,7 +421,7 @@ editPreset messages store model { id, preset } =
                     { id = Just id
                     , name = preset.name
                     , accessories = knownAccessories store preset
-                    , bows = List.map .id (Rounds.bowsWithPreset id store)
+                    , bows = List.map .id (Store.bowsWithPreset id store)
                     }
             , deleting = False
         }
@@ -433,7 +433,7 @@ presetOption : Messages msg -> Store -> Model -> Draft -> Element msg
 presetOption messages store model draft =
     let
         presets =
-            List.filter (\{ id } -> List.member id draft.presets) (Rounds.presetChoices store)
+            List.filter (\{ id } -> List.member id draft.presets) (Store.presetChoices store)
 
         isChosen { preset } =
             isSame (knownAccessories store preset) draft.accessories
@@ -472,13 +472,13 @@ presetsCard messages store model =
     let
         presetRow item =
             itemRow item.preset.name
-                [ case List.map .name (Rounds.attached store item.preset.accessories) of
+                [ case List.map .name (Store.attached store item.preset.accessories) of
                     [] ->
                         "No accessories"
 
                     names ->
                         "With " ++ String.join ", " names
-                , case List.map (.bow >> .name) (Rounds.bowsWithPreset item.id store) of
+                , case List.map (.bow >> .name) (Store.bowsWithPreset item.id store) of
                     [] ->
                         "Not for any bow yet"
 
@@ -506,7 +506,7 @@ presetsCard messages store model =
             , Ui.muted "Sets of accessories to swap between quickly, if you shoot a bow in different ways."
             , Ui.button (messages.changed { model | preset = Just new }) "Add a preset"
             ]
-            :: List.map presetRow (Rounds.presetChoices store)
+            :: List.map presetRow (Store.presetChoices store)
         )
 
 
@@ -537,12 +537,12 @@ presetForm messages store model draft =
 
         -- Those that would be next to it for one of its bows.
         others =
-            Rounds.presetChoices store
+            Store.presetChoices store
                 |> List.filter
                     (\{ id } ->
                         (Just id /= draft.id)
                             && (List.member id (Maybe.withDefault [] (Maybe.map .presets model.draft))
-                                    || List.any (\bow -> List.member bow.id draft.bows) (Rounds.bowsWithPreset id store)
+                                    || List.any (\bow -> List.member bow.id draft.bows) (Store.bowsWithPreset id store)
                                )
                     )
 
@@ -554,7 +554,7 @@ presetForm messages store model draft =
                 draft.bows ++ [ id ]
 
         otherBows bow =
-            Rounds.bowChoices store
+            Store.bowChoices store
                 |> List.filter (\{ id } -> List.member id draft.bows && Just id /= bow.id)
                 |> List.map (.bow >> .name)
     in
@@ -590,7 +590,7 @@ presetForm messages store model draft =
                     Ui.option "Bows it is for"
                         (List.map
                             (\{ id, bow } -> Ui.choice (List.member id draft.bows) (change { draft | bows = toggle id }) bow.name)
-                            (Rounds.bowChoices store)
+                            (Store.bowChoices store)
                         )
         , if name == "" then
             Ui.muted "Give the preset a name to save it."
@@ -633,7 +633,7 @@ accessoriesCard messages store model =
         accessoryRow { id, accessory } =
             let
                 bows =
-                    Rounds.bowChoices store
+                    Store.bowChoices store
                         |> List.filter (\{ bow } -> List.member id bow.accessories)
                         |> List.map (.bow >> .name)
 
@@ -671,7 +671,7 @@ accessoriesCard messages store model =
         none
 
     else
-        Ui.card [ padding 0, spacing 0, Element.clip ] (List.map accessoryRow (Rounds.accessoryChoices store))
+        Ui.card [ padding 0, spacing 0, Element.clip ] (List.map accessoryRow (Store.accessoryChoices store))
 
 
 accessoryForm : Messages msg -> Store -> Model -> AccessoryDraft -> Element msg
@@ -699,7 +699,7 @@ accessoryForm messages store model { id, accessory } =
 
         -- Choosing the same one again clears it.
         , Ui.option "Type"
-            (Ui.partChoices (Rounds.typesOf AccessoryType store)
+            (Ui.partChoices (Store.typesOf AccessoryType store)
                 (Maybe.withDefault [] (Maybe.map List.singleton accessory.kind))
                 (\chosen -> change { accessory | kind = List.head (List.reverse chosen) })
                 ++ [ Ui.labelledButton "Add a type" (messages.changed { model | typeDraft = Just (newType AccessoryType), deleting = False }) "Other…" ]
@@ -761,7 +761,7 @@ typesCard messages store model what =
         typeRow partType =
             let
                 countsAs =
-                    List.map (\id -> PartType id (ArrowPart.nameOfId (Rounds.typesOf what store) id) []) partType.countsAs
+                    List.map (\id -> PartType id (ArrowPart.nameOfId (Store.typesOf what store) id) []) partType.countsAs
             in
             itemRow partType.name
                 [ if List.isEmpty countsAs then
@@ -778,7 +778,7 @@ typesCard messages store model what =
             , Ui.muted words.about
             , Ui.button (edit (newType what)) words.add
             ]
-            :: List.map typeRow (Rounds.ownTypes what store)
+            :: List.map typeRow (Store.ownTypes what store)
         )
 
 
@@ -789,7 +789,7 @@ typeForm messages store model draft =
             messages.changed { model | typeDraft = Just new, deleting = False }
 
         others =
-            List.filter (\partType -> Maybe.map .id draft.replaced /= Just partType.id) (Rounds.typesOf draft.what store)
+            List.filter (\partType -> Maybe.map .id draft.replaced /= Just partType.id) (Store.typesOf draft.what store)
 
         name =
             String.join " " (String.words draft.name)

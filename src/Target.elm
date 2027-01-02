@@ -7,7 +7,7 @@ import String exposing (fromFloat)
 import Svg exposing (Attribute, Svg, svg)
 import Svg.Attributes as SvgAttr exposing (cx, cy, d, fill, id, r, stroke, strokeWidth)
 import Target.Animal as Animal exposing (Animal)
-import Target.Types exposing (..)
+import Target.Types exposing (ArrowSpec, FloatPosition, Score, ViewBox)
 
 
 
@@ -219,6 +219,12 @@ scoreColors face =
 
         Zones animal ->
             List.map (\{ score, color } -> { score = score, color = color }) animal.zones
+
+
+type alias Shot =
+    { arrow : ArrowSpec
+    , score : Score
+    }
 
 
 scoreArrow : Rules -> ArrowSpec -> Shot

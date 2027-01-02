@@ -1,4 +1,4 @@
-module Ui exposing (Color(..), arrowNumber, background, border, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, font, heading, hoverBackground, hoverBorder, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (Color(..), arrowNumber, background, border, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, font, heading, hoverBackground, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}

@@ -11,7 +11,7 @@ import Element exposing (Element, alignRight, column, el, fill, minimum, none, p
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
-import Rounds exposing (CustomArrow, CustomSingle, ShotResult, Store)
+import Store exposing (CustomArrow, CustomSingle, ShotResult, Store)
 import Target exposing (Face)
 import Ui
 import Units exposing (Units)
@@ -94,7 +94,7 @@ view : Messages msg -> Store -> CustomArrow -> Model -> List (Element msg)
 view messages store { arrow } model =
     let
         singles =
-            Rounds.singlesOf model.set store
+            Store.singlesOf model.set store
 
         edit draft =
             messages.changed { model | draft = draft, deleting = False }
@@ -282,7 +282,7 @@ resultsCard : Messages msg -> Store -> List CustomSingle -> Model -> Element msg
 resultsCard messages store singles model =
     let
         results =
-            Rounds.results (List.map .id singles) store
+            Store.results (List.map .id singles) store
 
         faces =
             List.filter (\face -> List.any (\result -> result.face == face) results) Target.faces
