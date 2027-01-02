@@ -1,4 +1,4 @@
-module ArrowPart exposing (Part(..), PartType, accepts, allowed, builtIn, custom, decoder, encode, get, mapAllowed, mapPart, nameOfId, normalize, partDecoder, partId, partLabel, parts, set, setAllowed)
+module ArrowPart exposing (Part(..), PartType, accepts, allowed, builtIn, custom, decoder, encode, get, mapAllowed, mapPart, nameOfId, normalize, partDecoder, partId, partLabel, parts, set, setAllowed, typeDecoder)
 
 {-| What an arrow is made of. The user can add types of each part.
 -}
@@ -213,20 +213,27 @@ encode { id, name, countsAs } =
 
 decoder : Part -> Decoder PartType
 decoder part =
+    typeDecoder (partId part) (builtIn part)
+
+
+{-| One of the known types, or one of the user.
+-}
+typeDecoder : String -> List PartType -> Decoder PartType
+typeDecoder what known =
     let
         isKnown id =
-            List.any (\partType -> partType.id == id) (builtIn part)
+            List.any (\partType -> partType.id == id) known
 
         builtInDecoder =
             Decode.string
                 |> Decode.andThen
                     (\id ->
-                        case List.filter (\partType -> partType.id == id) (builtIn part) of
+                        case List.filter (\partType -> partType.id == id) known of
                             partType :: _ ->
                                 Decode.succeed partType
 
                             [] ->
-                                Decode.fail ("Unknown " ++ partId part ++ " " ++ id)
+                                Decode.fail ("Unknown " ++ what ++ " " ++ id)
                     )
 
         customDecoder =
@@ -239,7 +246,7 @@ decoder part =
                             Decode.succeed partType
 
                         else
-                            Decode.fail ("Unexpected " ++ partId part)
+                            Decode.fail ("Unexpected " ++ what)
                     )
     in
     Decode.oneOf [ builtInDecoder, customDecoder ]

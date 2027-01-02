@@ -1,9 +1,10 @@
-module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
+module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, bows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapBows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
 
 import ArrowType exposing (ArrowType, Placed)
+import Bow
 import Decoding
 import Dict exposing (Dict)
 import Distance exposing (Distance)
@@ -24,10 +25,11 @@ type alias Scorecard =
     Dict Int End
 
 
-{-| Every end has its own rules, since a free shoot can mix targets.
+{-| Every end has its own rules and bow, since a free shoot can mix them.
 -}
 type alias End =
     { rules : Rules
+    , bow : Maybe Bow.Shot
     , entries : List Entry
     }
 
@@ -42,9 +44,9 @@ type alias Entry =
     }
 
 
-endFromShots : Rules -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType, single : Maybe Tag } -> End
-endFromShots rules shots =
-    End rules (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType shot.single) shots)
+endFromShots : Rules -> Maybe Bow.Shot -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType, single : Maybe Tag } -> End
+endFromShots rules bow shots =
+    End rules bow (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType shot.single) shots)
 
 
 addEnd : End -> Scorecard -> Scorecard
@@ -83,7 +85,7 @@ rescore rules entry =
 -}
 withRules : Rules -> End -> End
 withRules rules end =
-    End rules (List.map (rescore rules) end.entries)
+    { end | rules = rules, entries = List.map (rescore rules) end.entries }
 
 
 {-| For changes that make no difference to the scores.
@@ -96,6 +98,18 @@ mapArrows change =
 mapSingles : (Tag -> Tag) -> Scorecard -> Scorecard
 mapSingles change =
     Dict.map (\_ end -> { end | entries = List.map (\entry -> { entry | single = Maybe.map change entry.single }) end.entries })
+
+
+mapBows : (Maybe Bow.Shot -> Maybe Bow.Shot) -> Scorecard -> Scorecard
+mapBows change =
+    Dict.map (\_ end -> { end | bow = change end.bow })
+
+
+{-| The bow of every end.
+-}
+bows : Scorecard -> List (Maybe Bow.Shot)
+bows scorecard =
+    List.map .bow (Dict.values scorecard)
 
 
 {-| The type of every arrow, in the order they were shot.
@@ -140,17 +154,17 @@ placed end =
 -- Saving
 
 
-{-| How the type of an arrow is stored is up to the round.
+{-| How bows and types of arrows are stored is up to the round.
 -}
-encode : (ArrowType -> List ( String, Encode.Value )) -> Scorecard -> Encode.Value
-encode encodeArrow scorecard =
-    Encode.list (encodeEnd encodeArrow) (Dict.values scorecard)
+encode : (Maybe Bow.Shot -> List ( String, Encode.Value )) -> (ArrowType -> List ( String, Encode.Value )) -> Scorecard -> Encode.Value
+encode encodeBow encodeArrow scorecard =
+    Encode.list (encodeEnd encodeBow encodeArrow) (Dict.values scorecard)
 
 
-encodeEnd : (ArrowType -> List ( String, Encode.Value )) -> End -> Encode.Value
-encodeEnd encodeArrow end =
+encodeEnd : (Maybe Bow.Shot -> List ( String, Encode.Value )) -> (ArrowType -> List ( String, Encode.Value )) -> End -> Encode.Value
+encodeEnd encodeBow encodeArrow end =
     Encode.object
-        (encodeRules end.rules ++ [ ( "shots", Encode.list (encodeEntry encodeArrow) end.entries ) ])
+        (encodeRules end.rules ++ encodeBow end.bow ++ [ ( "shots", Encode.list (encodeEntry encodeArrow) end.entries ) ])
 
 
 encodeRules : Rules -> List ( String, Encode.Value )
@@ -202,14 +216,14 @@ encodePosition pos =
     ]
 
 
-decoder : Decoder ArrowType -> Decoder Scorecard
-decoder arrowDecoder =
-    Decode.map fromEnds (Decode.list (endDecoder arrowDecoder))
+decoder : Decoder (Maybe Bow.Shot) -> Decoder ArrowType -> Decoder Scorecard
+decoder bowDecoder arrowDecoder =
+    Decode.map fromEnds (Decode.list (endDecoder bowDecoder arrowDecoder))
 
 
-endDecoder : Decoder ArrowType -> Decoder End
-endDecoder arrowDecoder =
-    Decode.map2 End rulesDecoder (Decode.field "shots" (entriesDecoder arrowDecoder))
+endDecoder : Decoder (Maybe Bow.Shot) -> Decoder ArrowType -> Decoder End
+endDecoder bowDecoder arrowDecoder =
+    Decode.map3 End rulesDecoder bowDecoder (Decode.field "shots" (entriesDecoder arrowDecoder))
 
 
 rulesDecoder : Decoder Rules
