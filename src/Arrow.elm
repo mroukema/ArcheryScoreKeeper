@@ -1,13 +1,9 @@
-module Arrow exposing (defaultArrow, arrow)
+module Arrow exposing (arrow)
 
-import Types exposing (FloatPosition, ArrowSpec)
+import Types exposing (ArrowSpec)
 import Svg exposing (Svg)
 import Svg.Attributes exposing (stroke, strokeWidth, fill, cx, cy, r, d, id, opacity, transform)
 import String exposing (fromFloat)
-
-defaultArrow : FloatPosition -> ArrowSpec
-defaultArrow =
-    ArrowSpec 0.65
 
 -- View 
 
@@ -45,6 +41,11 @@ arrow attributes selected { radius, pos } =
 
 arrowBase : Float -> List (Svg msg)
 arrowBase radius =
+    let
+        -- The cross stays inside the thinnest arrows.
+        reach =
+            fromFloat (radius * 0.46)
+    in
     [ Svg.circle
         [ cx "0"
         , cy "0"
@@ -55,5 +56,5 @@ arrowBase radius =
         , id "arrowCircle"
         ]
         []
-    , Svg.path [ d "M -0.3 0 L 0.3 0 M 0 -0.3 L 0 0.3", stroke "black", strokeWidth "0.1", id "Center" ] []
+    , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke "black", strokeWidth "0.1", id "Center" ] []
     ]

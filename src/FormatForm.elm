@@ -3,6 +3,9 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
+import ArrowPart exposing (PartType)
+import ArrowRules exposing (ArrowRules)
+import ArrowType
 import DistanceField
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
@@ -19,6 +22,19 @@ type alias Model =
     { name : String
     , parts : List Part
     , open : Int
+    , arrows : TypedArrowRules
+    }
+
+
+{-| The diameters can be left empty.
+-}
+type alias TypedArrowRules =
+    { minDiameter : String
+    , maxDiameter : String
+    , shafts : List PartType
+    , tips : List PartType
+    , fletchings : List PartType
+    , sameAllRound : Bool
     }
 
 
@@ -39,6 +55,7 @@ type Msg
     | Added
     | Removed
     | MovedUp
+    | ChangedArrowRules TypedArrowRules
 
 
 blank : Model
@@ -52,6 +69,7 @@ blank =
           }
         ]
     , open = 0
+    , arrows = typeArrowRules ArrowRules.any
     }
 
 
@@ -69,7 +87,44 @@ fromFormat format =
             )
             format.stages
     , open = 0
+    , arrows = typeArrowRules format.arrowRules
     }
+
+
+typeArrowRules : ArrowRules -> TypedArrowRules
+typeArrowRules rules =
+    let
+        typed =
+            Maybe.map String.fromFloat >> Maybe.withDefault ""
+    in
+    { minDiameter = typed rules.minDiameter
+    , maxDiameter = typed rules.maxDiameter
+    , shafts = rules.shafts
+    , tips = rules.tips
+    , fletchings = rules.fletchings
+    , sameAllRound = rules.sameAllRound
+    }
+
+
+toArrowRules : TypedArrowRules -> Result String ArrowRules
+toArrowRules typed =
+    let
+        limit diameter =
+            if String.trim diameter == "" then
+                Ok Nothing
+
+            else
+                Result.map Just (ArrowType.parseDiameter diameter)
+
+        check least most =
+            if Maybe.withDefault False (Maybe.map2 (>) least most) then
+                Err "The thinnest arrows cannot be thicker than the thickest."
+
+            else
+                Ok (ArrowRules least most typed.shafts typed.tips typed.fletchings typed.sameAllRound)
+    in
+    Result.map2 check (limit typed.minDiameter) (limit typed.maxDiameter)
+        |> Result.andThen identity
 
 
 update : Msg -> Model -> Model
@@ -87,6 +142,9 @@ update msg model =
     case msg of
         Named name ->
             { model | name = name }
+
+        ChangedArrowRules arrows ->
+            { model | arrows = arrows }
 
         Opened index ->
             { model | open = index }
@@ -127,20 +185,22 @@ toFormat model =
         stages =
             List.filterMap toStage model.parts
 
-        format =
-            Format (String.trim model.name) stages
+        ends =
+            List.sum (List.map .ends stages)
     in
-    if format.name == "" then
+    if String.trim model.name == "" then
         Err "Give the round a name to save it."
 
     else if List.length stages < List.length model.parts then
         Err "Correct the numbers to save it."
 
-    else if Format.endCount format > Format.maxEnds then
-        Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt (Format.endCount format) ++ ".")
+    else if ends > Format.maxEnds then
+        Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt ends ++ ".")
 
     else
-        Ok format
+        toArrowRules model.arrows
+            |> Result.mapError (\_ -> "Correct the arrow diameters to save it.")
+            |> Result.map (Format (String.trim model.name) stages)
 
 
 toStage : Part -> Maybe Stage
@@ -168,8 +228,10 @@ number most typed =
             )
 
 
-view : Model -> Element Msg
-view model =
+{-| `partTypes` are the types of a part that can be chosen.
+-}
+view : (ArrowPart.Part -> List PartType) -> Model -> Element Msg
+view partTypes model =
     let
         single =
             List.length model.parts == 1
@@ -193,7 +255,9 @@ view model =
                         closedPartCard index part
                 )
                 model.parts
-            ++ [ Ui.button Added "Add a part with another target or distance"
+            ++ [ Ui.muted "For a mix of targets or distances, add more parts."
+               , Ui.button Added "Add another part"
+               , arrowRulesCard partTypes model.arrows
                , Ui.muted <|
                     case toFormat model of
                         Ok format ->
@@ -203,6 +267,55 @@ view model =
                             problem
                ]
         )
+
+
+arrowRulesCard : (ArrowPart.Part -> List PartType) -> TypedArrowRules -> Element Msg
+arrowRulesCard partTypes typed =
+    let
+        diameterInput label value change =
+            Input.text (width (px 90) :: Ui.decimalInputStyle)
+                { onChange = change >> ChangedArrowRules
+                , text = value
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
+                }
+
+        -- Any number of them can be chosen.
+        allowedOption part =
+            let
+                chosen =
+                    ArrowPart.allowed part typed
+
+                change types =
+                    ChangedArrowRules (ArrowPart.setAllowed part types typed)
+            in
+            Ui.option (ArrowPart.partLabel part) (Ui.partChoices (partTypes part) chosen change)
+    in
+    Ui.card [ spacing 20 ]
+        [ column [ width fill, spacing 8 ]
+            [ Ui.heading "Allowed arrows"
+            , Ui.muted "All arrows are allowed unless you choose something here. You can choose more than one of each."
+            ]
+        , column [ width fill, spacing 8 ]
+            [ el [ Font.semiBold ] (text "Diameter in mm")
+            , wrappedRow [ spacing 12 ]
+                [ diameterInput "Thinnest" typed.minDiameter (\value -> { typed | minDiameter = value })
+                , diameterInput "Thickest" typed.maxDiameter (\value -> { typed | maxDiameter = value })
+                ]
+            , case toArrowRules typed of
+                Err problem ->
+                    paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+
+                Ok _ ->
+                    Ui.muted "Leave empty for no limit."
+            ]
+        , column [ width fill, spacing 20 ] (List.map allowedOption ArrowPart.parts)
+        , Ui.muted "You can add more types under Your arrows."
+        , Ui.option "Changing arrows after the first end"
+            [ Ui.choice (not typed.sameAllRound) (ChangedArrowRules { typed | sameAllRound = False }) "Allowed"
+            , Ui.choice typed.sameAllRound (ChangedArrowRules { typed | sameAllRound = True }) "Not allowed"
+            ]
+        ]
 
 
 partName : Int -> String

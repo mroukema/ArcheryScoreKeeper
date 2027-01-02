@@ -1,8 +1,9 @@
-module Ui exposing (button, card, choice, colors, dangerButton, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, primaryButton, scoreChip, xLineOption)
+module Ui exposing (button, card, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
 
+import ArrowPart exposing (PartType)
 import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
@@ -176,6 +177,26 @@ option name choices =
         ]
 
 
+{-| Any number of types of an arrow part. Chosen ones that are not known, such as
+deleted ones, can still be seen and left out.
+-}
+partChoices : List PartType -> List PartType -> (List PartType -> msg) -> List (Element msg)
+partChoices known chosen toMsg =
+    let
+        isIn types partType =
+            List.any (\other -> other.id == partType.id) types
+
+        toggle partType =
+            if isIn chosen partType then
+                List.filter (\other -> other.id /= partType.id) chosen
+
+            else
+                chosen ++ [ partType ]
+    in
+    List.map (\partType -> choice (isIn chosen partType) (toMsg (toggle partType)) partType.name)
+        (known ++ List.filter (not << isIn known) chosen)
+
+
 {-| Nothing to choose for a target without an X.
 -}
 xLineOption : (Rules -> msg) -> Rules -> Element msg
@@ -193,6 +214,13 @@ xLineOption toMsg rules =
 inputStyle : List (Attribute msg)
 inputStyle =
     [ Border.rounded 8, Border.color colors.line, paddingXY 12 12, Font.size 16 ]
+
+
+{-| Phones then show a keyboard with numbers and a decimal point or comma.
+-}
+decimalInputStyle : List (Attribute msg)
+decimalInputStyle =
+    inputStyle ++ [ Font.center, htmlAttribute (HtmlAttr.attribute "inputmode" "decimal") ]
 
 
 {-| Phones then show a keyboard with numbers.
