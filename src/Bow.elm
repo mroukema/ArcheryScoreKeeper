@@ -1,4 +1,4 @@
-module Bow exposing (Bow, Measure, Preset, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toFullString, toPounds, toShot, toString, unitName, units)
+module Bow exposing (Bow, Measure, Quantity(..), Shot, Unit(..), builtInCategories, decoder, describe, earlierPresets, encode, encodeMeasure, encodeShot, measureDecoder, measureToString, parseMeasure, shotDecoder, toFullString, toPounds, toShot, toString, unitName, units)
 
 {-| The bows of the shooter.
 -}
@@ -10,8 +10,8 @@ import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
-{-| Only the name is required. `accessories` are the ids of those attached. Ones that
-were deleted since are ignored.
+{-| Only the name is required. `accessories` are the ids of those attached, and
+`presets` of those that can be used. Ones that were deleted since are ignored.
 -}
 type alias Bow =
     { name : String
@@ -22,16 +22,7 @@ type alias Bow =
     , braceHeight : Maybe Measure
     , notes : String
     , accessories : List String
-    , presets : List Preset
-    }
-
-
-{-| A set of accessories to swap to quickly, by their ids. Names are unique for a
-bow.
--}
-type alias Preset =
-    { name : String
-    , accessories : List String
+    , presets : List String
     }
 
 
@@ -265,16 +256,8 @@ encode bow =
     , ( "braceHeight", orNull encodeMeasure bow.braceHeight )
     , ( "notes", Encode.string bow.notes )
     , ( "accessories", Encode.list Encode.string bow.accessories )
-    , ( "presets", Encode.list encodePreset bow.presets )
+    , ( "presets", Encode.list Encode.string bow.presets )
     ]
-
-
-encodePreset : Preset -> Encode.Value
-encodePreset { name, accessories } =
-    Encode.object
-        [ ( "name", Encode.string name )
-        , ( "accessories", Encode.list Encode.string accessories )
-        ]
 
 
 encodeShot : Shot -> Encode.Value
@@ -302,8 +285,10 @@ encodeMeasure { amount, unit } =
         ]
 
 
-decoder : Decoder Bow
-decoder =
+{-| The id is that of the bow.
+-}
+decoder : String -> Decoder Bow
+decoder id =
     Decode.map8 Bow
         nameDecoder
         categoryDecoder
@@ -313,14 +298,26 @@ decoder =
         (Decoding.optional "braceHeight" (Decode.nullable (measureDecoder BraceHeight)) Nothing)
         (Decode.field "notes" Decode.string)
         (Decoding.optional "accessories" (Decode.list Decode.string) [])
-        |> Decode.map2 (|>) (Decoding.optional "presets" (Decode.list presetDecoder) [])
+        |> Decode.map2 (|>) (Decoding.optional "presets" (presetIdsDecoder id) [])
 
 
-presetDecoder : Decoder Preset
-presetDecoder =
-    Decode.map2 Preset
-        nameDecoder
-        (Decode.field "accessories" (Decode.list Decode.string))
+{-| In version 11 every bow had its own presets.
+-}
+presetIdsDecoder : String -> Decoder (List String)
+presetIdsDecoder id =
+    Decode.oneOf
+        [ Decode.list Decode.string
+        , Decode.map (List.map Tuple.first) (earlierPresets id)
+        ]
+
+
+{-| The presets that are stored with the bow, with new ids. These are always the
+same, so that importing them again does not add them again.
+-}
+earlierPresets : String -> Decoder (List ( String, Accessory.Preset ))
+earlierPresets id =
+    Decode.list Accessory.presetDecoder
+        |> Decode.map (List.indexedMap (\index preset -> ( id ++ "-" ++ String.fromInt (index + 1), preset )))
 
 
 shotDecoder : Decoder Shot
@@ -340,7 +337,7 @@ nameDecoder =
         |> Decode.andThen
             (\name ->
                 if String.trim name == "" then
-                    Decode.fail "A bow or preset without a name"
+                    Decode.fail "A bow without a name"
 
                 else
                     Decode.succeed name

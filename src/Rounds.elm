@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, attach, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, presetsFor, removeAccessory, removeBow, removePart, removeSingle, removeType, results, saveAccessory, saveBow, savePart, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
+module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomPreset, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, attach, attached, bowChoices, bowFor, bowProblems, bowsUsed, bowsWithPreset, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, ownTypes, partTypes, presetChoices, presetsFor, removeAccessory, removeBow, removePart, removePreset, removeSingle, removeType, results, saveAccessory, saveBow, savePart, savePreset, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -44,12 +44,13 @@ type alias Store =
     , categories : Dict String CustomType
     , accessories : Dict String CustomAccessory
     , accessoryTypes : Dict String CustomType
+    , presets : Dict String CustomPreset
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty Dict.empty
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty Dict.empty Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -121,6 +122,13 @@ type alias CustomBow =
     { id : String
     , updated : Posix
     , bow : Bow
+    }
+
+
+type alias CustomPreset =
+    { id : String
+    , updated : Posix
+    , preset : Accessory.Preset
     }
 
 
@@ -325,11 +333,13 @@ bowChoices store =
 bowFor : Store -> Maybe String -> Maybe Bow.Shot
 bowFor store id =
     Maybe.andThen (\known -> Dict.get known store.bows) id
-        |> Maybe.map (\item -> Bow.toShot item.id (accessoryShots store item.bow.accessories) item.bow)
+        |> Maybe.map (\item -> Bow.toShot item.id (attached store item.bow.accessories) item.bow)
 
 
-accessoryShots : Store -> List String -> List Accessory.Shot
-accessoryShots store ids =
+{-| The accessories with these ids, without deleted ones.
+-}
+attached : Store -> List String -> List Accessory.Shot
+attached store ids =
     accessoryChoices store
         |> List.filter (\item -> List.member item.id ids)
         |> List.map (\item -> Accessory.toShot item.id item.accessory)
@@ -344,16 +354,77 @@ presetsFor store bow =
         ids =
             List.map .id >> List.sort
 
-        withPreset { name, accessories } =
+        withPreset { preset } =
             let
-                attached =
-                    accessoryShots store accessories
+                accessories =
+                    attached store preset.accessories
             in
-            { name = name, bow = { bow | accessories = attached }, isOn = ids attached == ids bow.accessories }
+            { name = preset.name, bow = { bow | accessories = accessories }, isOn = ids accessories == ids bow.accessories }
     in
     Dict.get bow.id store.bows
-        |> Maybe.map (.bow >> .presets >> List.map withPreset)
+        |> Maybe.map (\item -> List.map withPreset (List.filter (\{ id } -> List.member id item.bow.presets) (presetChoices store)))
         |> Maybe.withDefault []
+
+
+{-| By name.
+-}
+presetChoices : Store -> List CustomPreset
+presetChoices store =
+    List.sortBy (.preset >> .name >> String.toLower) (Dict.values store.presets)
+
+
+{-| By name.
+-}
+bowsWithPreset : String -> Store -> List CustomBow
+bowsWithPreset id store =
+    List.filter (\{ bow } -> List.member id bow.presets) (bowChoices store)
+
+
+{-| The preset can be used for only the bows with these ids. A bow that has it on
+changes with it, but rounds keep their copy.
+-}
+savePreset : CustomPreset -> List String -> Store -> Store
+savePreset item bowIds store =
+    let
+        known accessories =
+            List.map .id (attached store accessories)
+
+        isOn bow =
+            case Dict.get item.id store.presets of
+                Just { preset } ->
+                    List.member item.id bow.presets && known preset.accessories == known bow.accessories
+
+                Nothing ->
+                    False
+
+        inBow id bow =
+            let
+                others =
+                    List.filter ((/=) item.id) bow.presets
+            in
+            if not (List.member id bowIds) then
+                { bow | presets = others }
+
+            else if isOn bow then
+                { bow | accessories = item.preset.accessories }
+
+            else if List.member item.id bow.presets then
+                bow
+
+            else
+                { bow | presets = others ++ [ item.id ] }
+    in
+    { store
+        | presets = Dict.insert item.id item store.presets
+        , bows = Dict.map (\id -> changeItem (always item.updated) (\custom -> { custom | bow = inBow id custom.bow })) store.bows
+    }
+
+
+{-| The bows keep what is on them.
+-}
+removePreset : String -> Store -> Store
+removePreset id store =
+    { store | presets = Dict.remove id store.presets }
 
 
 {-| Swap what is on a bow for what is on this copy of it.
@@ -448,16 +519,17 @@ mapBows change record =
 -}
 typesOf : TypeOf -> Store -> List PartType
 typesOf what store =
-    let
-        own =
-            List.sortBy (.name >> String.toLower) (List.map .partType (Dict.values (customTypes what store)))
-    in
     case what of
         BowCategory ->
-            Bow.builtInCategories ++ own
+            Bow.builtInCategories ++ ownTypes what store
 
         AccessoryType ->
-            Accessory.builtInKinds ++ own
+            Accessory.builtInKinds ++ ownTypes what store
+
+
+ownTypes : TypeOf -> Store -> List PartType
+ownTypes what store =
+    List.sortBy (.name >> String.toLower) (List.map .partType (Dict.values (customTypes what store)))
 
 
 customTypes : TypeOf -> Store -> Dict String CustomType
@@ -913,6 +985,7 @@ type alias Merged =
     , categories : Counts
     , accessories : Counts
     , accessoryTypes : Counts
+    , presets : Counts
     }
 
 
@@ -957,6 +1030,9 @@ merge incoming existing =
         ( accessoryTypes, accessoryTypeCounts ) =
             mergeById incoming.accessoryTypes existing.accessoryTypes
 
+        ( presets, presetCounts ) =
+            mergeById incoming.presets existing.presets
+
         chosenBow =
             if existing.defaultBow == Nothing then
                 incoming.defaultBow
@@ -973,7 +1049,7 @@ merge incoming existing =
     in
     -- Both may have used a different version of the same type.
     { store =
-        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories accessoryTypes
+        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories accessoryTypes presets
             |> updateCopies identity
             |> updateLabels
             |> updateTypes identity BowCategory
@@ -988,6 +1064,7 @@ merge incoming existing =
     , categories = categoryCounts
     , accessories = accessoryCounts
     , accessoryTypes = accessoryTypeCounts
+    , presets = presetCounts
     }
 
 
@@ -1026,11 +1103,12 @@ mergeById incoming existing =
 9.  Numbered arrows have only notes, without a description.
 10. Bows and their accessories.
 11. Presets of accessories.
+12. Presets that more than one bow can have.
 
 -}
 formatVersion : Int
 formatVersion =
-    11
+    12
 
 
 appName : String
@@ -1056,6 +1134,7 @@ encode store =
             , ( "defaultBow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultBow) )
             , ( "bowCategories", Encode.list encodeCustomType (Dict.values store.categories) )
             , ( "accessoryTypes", Encode.list encodeCustomType (Dict.values store.accessoryTypes) )
+            , ( "presets", Encode.list encodeCustomPreset (Dict.values store.presets) )
             , ( "accessories", Encode.list encodeCustomAccessory (Dict.values store.accessories) )
             ]
 
@@ -1135,6 +1214,16 @@ encodeCustomBow { id, updated, bow } =
          , ( "updated", encodeTime updated )
          ]
             ++ Bow.encode bow
+        )
+
+
+encodeCustomPreset : CustomPreset -> Encode.Value
+encodeCustomPreset { id, updated, preset } =
+    Encode.object
+        ([ ( "id", Encode.string id )
+         , ( "updated", encodeTime updated )
+         ]
+            ++ Accessory.encodePreset preset
         )
 
 
@@ -1247,6 +1336,7 @@ storeDecoder decodeFormat =
         |> with (Decoding.optional "bowCategories" (byId (customTypeDecoder "bow category" Bow.builtInCategories)) Dict.empty)
         |> with (Decoding.optional "accessories" (byId customAccessoryDecoder) Dict.empty)
         |> with (Decoding.optional "accessoryTypes" (byId (customTypeDecoder "type of accessory" Accessory.builtInKinds)) Dict.empty)
+        |> with presetsDecoder
 
 
 {-| For more fields than `Decode.map8` can have.
@@ -1329,10 +1419,50 @@ customArrowDecoder =
 
 customBowDecoder : Decoder CustomBow
 customBowDecoder =
-    Decode.map3 CustomBow
+    Decode.field "id" idDecoder
+        |> Decode.andThen
+            (\id ->
+                Decode.map2 (CustomBow id)
+                    (Decode.field "updated" timeDecoder)
+                    (Bow.decoder id)
+            )
+
+
+{-| In version 11 they were stored with the bows.
+-}
+presetsDecoder : Decoder (Dict String CustomPreset)
+presetsDecoder =
+    let
+        fromBow =
+            Decode.map2 Tuple.pair
+                (Decode.field "id" idDecoder)
+                (Decode.field "updated" timeDecoder)
+                |> Decode.andThen
+                    (\( bowId, updated ) ->
+                        Decoding.optional "presets" (Bow.earlierPresets bowId) []
+                            |> Decode.map (List.map (\( id, preset ) -> ( id, CustomPreset id updated preset )))
+                    )
+
+        fromBows =
+            Decode.map (List.concat >> Dict.fromList) (Decode.list fromBow)
+    in
+    Decode.maybe (Decode.field "presets" Decode.value)
+        |> Decode.andThen
+            (\found ->
+                if found == Nothing then
+                    Decoding.optional "bows" fromBows Dict.empty
+
+                else
+                    Decode.field "presets" (byId customPresetDecoder)
+            )
+
+
+customPresetDecoder : Decoder CustomPreset
+customPresetDecoder =
+    Decode.map3 CustomPreset
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
-        Bow.decoder
+        Accessory.presetDecoder
 
 
 customAccessoryDecoder : Decoder CustomAccessory

@@ -389,7 +389,7 @@ bowRulesCard { categories, accessories } typed =
             ]
         , column [ width fill, spacing 8 ]
             [ Ui.option "Accessories that are not allowed" (Ui.partChoices accessories typed.forbidden (\chosen -> ChangedBowRules { typed | forbidden = chosen }))
-            , Ui.muted "You can add more types under Your bows."
+            , Ui.muted "You can add more types under Your accessories."
             ]
         ]
 

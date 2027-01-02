@@ -1,4 +1,4 @@
-module Accessory exposing (Accessory, Shot, builtInKinds, decoder, encode, encodeShot, kindDecoder, shotDecoder, toShot)
+module Accessory exposing (Accessory, Preset, Shot, builtInKinds, decoder, encode, encodePreset, encodeShot, kindDecoder, presetDecoder, shotDecoder, toShot)
 
 {-| What can be attached to a bow, such as a sight.
 -}
@@ -14,6 +14,15 @@ type alias Accessory =
     { name : String
     , kind : Maybe PartType
     , notes : String
+    }
+
+
+{-| A set of accessories to swap to quickly, by their ids. Bows have the presets that
+can be used for them.
+-}
+type alias Preset =
+    { name : String
+    , accessories : List String
     }
 
 
@@ -59,6 +68,13 @@ encode accessory =
     ]
 
 
+encodePreset : Preset -> List ( String, Encode.Value )
+encodePreset { name, accessories } =
+    [ ( "name", Encode.string name )
+    , ( "accessories", Encode.list Encode.string accessories )
+    ]
+
+
 encodeShot : Shot -> Encode.Value
 encodeShot accessory =
     Encode.object
@@ -87,6 +103,13 @@ shotDecoder =
         (Decode.field "id" Decode.string)
         (Decode.field "name" nameDecoder)
         (Decode.field "kind" (Decode.nullable kindDecoder))
+
+
+presetDecoder : Decoder Preset
+presetDecoder =
+    Decode.map2 Preset
+        (Decode.field "name" nameDecoder)
+        (Decode.field "accessories" (Decode.list Decode.string))
 
 
 kindDecoder : Decoder PartType
