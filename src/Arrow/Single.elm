@@ -1,15 +1,17 @@
-module Arrow.Single exposing (SingleArrow, Tag, Weight, WeightUnit(..), assign, decoder, encode, encodeTag, inOrder, labelProblem, parseWeight, plain, tagDecoder, unitName, units, unused, weightToString)
+module Arrow.Single exposing (SingleArrow, Tag, assign, decoder, encode, encodeTag, inOrder, labelProblem, plain, tagDecoder, unused)
 
 {-| One arrow of a type, for shooters who number their arrows to compare them.
 -}
 
 import Arrow.Color as ArrowColor exposing (ArrowColor)
+import Arrow.Weight as Weight exposing (Weight)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
-{-| The label is what is written on the arrow. Arrows that are lost or broken are
+{-| The label is what is written on the arrow, and the weight what it was measured to
+be. Arrows that are lost or broken are
 not in use, but keep their results.
 -}
 type alias SingleArrow =
@@ -29,17 +31,6 @@ type alias Tag =
     , label : String
     , color : Maybe ArrowColor
     }
-
-
-type alias Weight =
-    { amount : Float
-    , unit : WeightUnit
-    }
-
-
-type WeightUnit
-    = Grains
-    | Grams
 
 
 plain : String -> SingleArrow
@@ -116,89 +107,13 @@ assign tags before =
 
 
 
--- Weight
-
-
-units : List WeightUnit
-units =
-    [ Grains, Grams ]
-
-
-unitName : WeightUnit -> String
-unitName unit =
-    case unit of
-        Grains ->
-            "gr"
-
-        Grams ->
-            "g"
-
-
-weightToString : Weight -> String
-weightToString { amount, unit } =
-    String.fromFloat amount ++ " " ++ unitName unit
-
-
-range : WeightUnit -> ( Float, Float )
-range unit =
-    case unit of
-        Grains ->
-            ( 50, 2000 )
-
-        Grams ->
-            ( 3, 130 )
-
-
-isPossible : Weight -> Bool
-isPossible { amount, unit } =
-    amount >= Tuple.first (range unit) && amount <= Tuple.second (range unit)
-
-
-{-| With a decimal point or comma. It can be left empty.
--}
-parseWeight : WeightUnit -> String -> Result String (Maybe Weight)
-parseWeight unit typed =
-    if String.trim typed == "" then
-        Ok Nothing
-
-    else
-        case String.toFloat (String.replace "," "." (String.trim typed)) of
-            Just number ->
-                let
-                    weight =
-                        Weight (toFloat (round (number * 100)) / 100) unit
-                in
-                if isPossible weight then
-                    Ok (Just weight)
-
-                else
-                    Err
-                        ("The weight has to be from "
-                            ++ String.fromFloat (Tuple.first (range unit))
-                            ++ " to "
-                            ++ weightToString (Weight (Tuple.second (range unit)) unit)
-                            ++ "."
-                        )
-
-            Nothing ->
-                Err "Enter the weight as a number, or leave it empty."
-
-
-
 -- Saving
 
 
 encode : SingleArrow -> List ( String, Encode.Value )
 encode single =
     [ ( "label", Encode.string single.label )
-    , ( "weight"
-      , case single.weight of
-            Just { amount, unit } ->
-                Encode.object [ ( "amount", Encode.float amount ), ( "unit", Encode.string (unitName unit) ) ]
-
-            Nothing ->
-                Encode.null
-      )
+    , ( "weight", Maybe.withDefault Encode.null (Maybe.map Weight.encode single.weight) )
     , ( "notes", Encode.string single.notes )
     , ( "inUse", Encode.bool single.inUse )
     , ( "color", Maybe.withDefault Encode.null (Maybe.map ArrowColor.encode single.color) )
@@ -209,7 +124,7 @@ decoder : Decoder SingleArrow
 decoder =
     Decode.map5 SingleArrow
         (Decode.field "label" labelDecoder)
-        (Decode.field "weight" (Decode.nullable weightDecoder))
+        (Decode.field "weight" (Decode.nullable (Weight.decoder Weight.WholeArrow)))
         notesDecoder
         (Decode.field "inUse" Decode.bool)
         colorDecoder
@@ -243,31 +158,6 @@ labelDecoder =
 
                     Nothing ->
                         Decode.succeed label
-            )
-
-
-weightDecoder : Decoder Weight
-weightDecoder =
-    Decode.map2 Weight
-        (Decode.field "amount" Decode.float)
-        (Decode.field "unit" Decode.string
-            |> Decode.andThen
-                (\name ->
-                    case List.filter (\unit -> unitName unit == name) units of
-                        unit :: _ ->
-                            Decode.succeed unit
-
-                        [] ->
-                            Decode.fail ("Unknown unit " ++ name)
-                )
-        )
-        |> Decode.andThen
-            (\weight ->
-                if isPossible weight then
-                    Decode.succeed weight
-
-                else
-                    Decode.fail "Unexpected weight"
             )
 
 

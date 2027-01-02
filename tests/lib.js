@@ -150,6 +150,18 @@ module.exports = async (name, run) => {
       }
     },
 
+    // Arrows as they were before version 13, if what it added is empty.
+    withoutEmpty: (value) =>
+      JSON.parse(
+        JSON.stringify(value, (key, item) => {
+          if (!item || item.diameter === undefined) return item;
+          const arrow = { ...item };
+          if (arrow.spine === "") delete arrow.spine;
+          if (arrow.weight === null) delete arrow.weight;
+          if (arrow.tipWeight === null) delete arrow.tipWeight;
+          return arrow;
+        }),
+      ),
     importFile: async (page, file) => {
       await page.evaluate(() => {
         location.hash = "#settings";

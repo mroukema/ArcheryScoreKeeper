@@ -5,8 +5,9 @@ results.
 -}
 
 import Arrow.Color as ArrowColor exposing (ArrowColor)
-import Arrow.Single as SingleArrow exposing (SingleArrow, WeightUnit)
+import Arrow.Single as SingleArrow exposing (SingleArrow)
 import Arrow.Type as ArrowType
+import Arrow.Weight as Weight exposing (Weight)
 import Element exposing (Element, alignRight, column, el, fill, minimum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border
 import Element.Font as Font
@@ -35,7 +36,7 @@ type alias Draft =
     { id : Maybe String
     , label : String
     , weight : String
-    , unit : WeightUnit
+    , unit : Weight.Unit
     , notes : String
     , inUse : Bool
     , color : Maybe ArrowColor
@@ -78,7 +79,7 @@ fromDraft singles draft =
             Err "Another arrow of this type already has this number."
 
         ( Nothing, False ) ->
-            SingleArrow.parseWeight draft.unit draft.weight
+            Weight.parse Weight.WholeArrow draft.unit draft.weight
                 |> Result.map (\weight -> SingleArrow label weight (String.trim draft.notes) draft.inUse draft.color)
 
 
@@ -106,10 +107,10 @@ view messages store { arrow } model =
 
       else
         Ui.card [ padding 0, spacing 0, Element.clip ]
-            (List.map (\item -> singleRow (edit (Just (toDraft store.units (Just item.id) item.single))) item) singles)
+            (List.map (\item -> singleRow arrow.weight (edit (Just (toDraft store.units (Just item.id) item.single))) item) singles)
     , case model.draft of
         Just draft ->
-            form messages singles model draft
+            form messages arrow.weight singles model draft
 
         Nothing ->
             if List.isEmpty singles then
@@ -165,8 +166,10 @@ addManyCard messages model =
         ]
 
 
-singleRow : msg -> CustomSingle -> Element msg
-singleRow onEdit { single } =
+{-| With how far it is from the weight it is meant to have.
+-}
+singleRow : Maybe Weight -> msg -> CustomSingle -> Element msg
+singleRow target onEdit { single } =
     let
         details =
             List.filter ((/=) "")
@@ -175,7 +178,8 @@ singleRow onEdit { single } =
 
                   else
                     "Not in use"
-                , Maybe.withDefault "" (Maybe.map SingleArrow.weightToString single.weight)
+                , Maybe.withDefault "" (Maybe.map Weight.toString single.weight)
+                , Maybe.withDefault "" (Maybe.map2 (\wanted measured -> Weight.compare { target = wanted, measured = measured }) target single.weight)
                 ]
     in
     row
@@ -191,8 +195,8 @@ singleRow onEdit { single } =
         ]
 
 
-form : Messages msg -> List CustomSingle -> Model -> Draft -> Element msg
-form messages singles model draft =
+form : Messages msg -> Maybe Weight -> List CustomSingle -> Model -> Draft -> Element msg
+form messages target singles model draft =
     let
         change new =
             messages.changed { model | draft = Just new, deleting = False }
@@ -218,17 +222,23 @@ form messages singles model draft =
                 :: List.map (\color -> Ui.colorChoice (draft.color == Just color) (change { draft | color = Just color }) color) ArrowColor.all
             )
         , Ui.muted "If you choose one, such as that of the nock, the arrow and its number have this color on the target."
-        , Ui.option "Weight"
+        , Ui.option "Measured weight"
             (Input.text (width (px 100) :: Ui.decimalInputStyle)
                 { onChange = \weight -> change { draft | weight = weight }
                 , text = draft.weight
                 , placeholder = Nothing
-                , label = Input.labelHidden "Weight"
+                , label = Input.labelHidden "Measured weight"
                 }
                 :: List.map
-                    (\unit -> Ui.choice (draft.unit == unit) (change { draft | unit = unit }) (SingleArrow.unitName unit))
-                    SingleArrow.units
+                    (\unit -> Ui.choice (draft.unit == unit) (change { draft | unit = unit }) (Weight.unitName unit))
+                    Weight.units
             )
+        , case target of
+            Just weight ->
+                Ui.muted ("These arrows are meant to weigh " ++ Weight.toString weight ++ ".")
+
+            Nothing ->
+                none
         , Input.multiline (Element.height (shrink |> minimum 110) :: Ui.inputStyle)
             { onChange = \notes -> change { draft | notes = notes }
             , text = draft.notes

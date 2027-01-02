@@ -5,7 +5,8 @@ module Page.Arrows exposing (view)
 
 import Arrow.Length as ArrowLength
 import Arrow.Part as ArrowPart exposing (Part, PartType)
-import Arrow.Type as ArrowType
+import Arrow.Type as ArrowType exposing (ArrowType)
+import Arrow.Weight as Weight
 import Dict
 import Element exposing (Element, alignRight, column, el, fill, link, none, padding, paddingXY, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Border as Border
@@ -17,7 +18,7 @@ import Page.Layout as Layout
 import Route
 import Store exposing (Store)
 import Ui
-import Units
+import Units exposing (Units)
 import Words
 
 
@@ -64,7 +65,7 @@ view model forms =
 
                       else
                         Ui.labelledButton ("Edit " ++ arrow.name)
-                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) arrow.length), lengthUnit = Maybe.withDefault (Units.length model.store.units) (Maybe.map .unit arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
+                            (EditedArrow (Just (toDraft model.store.units id (Just arrow))))
                             "Edit"
                     , if model.store.defaultArrow == id then
                         el [ padding 12, Font.semiBold ] (text "Default")
@@ -91,8 +92,36 @@ view model forms =
                 arrowForm model arrow
 
             ( Nothing, Nothing ) ->
-                column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", lengthUnit = Units.length model.store.units, shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows", partsCard model.store ]
+                column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just (toDraft model.store.units Nothing Nothing))) "Add arrows", partsCard model.store ]
         ]
+
+
+toDraft : Units -> Maybe String -> Maybe ArrowType -> ArrowDraft
+toDraft units id maybeArrow =
+    let
+        arrow =
+            Maybe.withDefault ArrowType.standard maybeArrow
+
+        typed =
+            Maybe.map (.amount >> String.fromFloat) >> Maybe.withDefault ""
+
+        unitOr default =
+            Maybe.map .unit >> Maybe.withDefault default
+    in
+    { id = id
+    , name = Maybe.withDefault "" (Maybe.map .name maybeArrow)
+    , diameter = Maybe.withDefault "" (Maybe.map (.diameter >> String.fromFloat) maybeArrow)
+    , length = typed arrow.length
+    , lengthUnit = unitOr (Units.length units) arrow.length
+    , spine = arrow.spine
+    , weight = typed arrow.weight
+    , weightUnit = unitOr (Units.weight units) arrow.weight
+    , tipWeight = typed arrow.tipWeight
+    , tipWeightUnit = unitOr (Units.weight units) arrow.tipWeight
+    , shaft = arrow.shaft
+    , tip = arrow.tip
+    , fletching = arrow.fletching
+    }
 
 
 arrowForm : Model -> ArrowDraft -> Element Msg
@@ -111,6 +140,20 @@ arrowForm model draft =
                 (Ui.partChoices (Store.partTypes model.store part) (Maybe.withDefault [] (Maybe.map List.singleton used)) change
                     ++ [ Ui.labelledButton ("Add a type of " ++ ArrowPart.partId part) (EditedPart (Just (newPart part))) "Other…" ]
                 )
+
+        measure name typed change unitChoices =
+            Ui.option name
+                (Input.text (width (px 100) :: Ui.decimalInputStyle)
+                    { onChange = \new -> EditedArrow (Just (change new))
+                    , text = typed
+                    , placeholder = Nothing
+                    , label = Input.labelHidden name
+                    }
+                    :: unitChoices
+                )
+
+        weightUnits used change =
+            List.map (\unit -> Ui.choice (used == unit) (EditedArrow (Just (change unit))) (Weight.unitName unit)) Weight.units
     in
     Ui.card [ spacing 16 ]
         [ Ui.heading <|
@@ -131,17 +174,26 @@ arrowForm model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Diameter in mm")
             }
-        , Ui.option "Length"
-            (Input.text (width (px 100) :: Ui.decimalInputStyle)
-                { onChange = \length -> EditedArrow (Just { draft | length = length })
-                , text = draft.length
+        , measure "Length" draft.length (\new -> { draft | length = new }) <|
+            List.map
+                (\unit -> Ui.choice (draft.lengthUnit == unit) (EditedArrow (Just { draft | lengthUnit = unit })) (ArrowLength.unitName unit))
+                ArrowLength.units
+        , column [ width fill, spacing 8 ]
+            [ Input.text (width (px 150) :: Ui.inputStyle)
+                { onChange = \new -> EditedArrow (Just { draft | spine = new })
+                , text = draft.spine
                 , placeholder = Nothing
-                , label = Input.labelHidden "Length"
+                , label = Input.labelAbove [ Font.semiBold ] (text "Spine")
                 }
-                :: List.map
-                    (\unit -> Ui.choice (draft.lengthUnit == unit) (EditedArrow (Just { draft | lengthUnit = unit })) (ArrowLength.unitName unit))
-                    ArrowLength.units
-            )
+            , Ui.muted "Such as 500, or 45-50 lb for wood."
+            ]
+        , column [ width fill, spacing 16 ]
+            [ measure "Total weight" draft.weight (\new -> { draft | weight = new }) <|
+                weightUnits draft.weightUnit (\unit -> { draft | weightUnit = unit })
+            , measure "Tip weight" draft.tipWeight (\new -> { draft | tipWeight = new }) <|
+                weightUnits draft.tipWeightUnit (\unit -> { draft | tipWeightUnit = unit })
+            , Ui.muted "The weights these arrows are meant to have. If you number them, you can record what each one really weighs."
+            ]
         , column [ width fill, spacing 16 ] (List.map partOption ArrowPart.parts)
         , Ui.muted "Only the name and diameter are required. Some prescribed rounds also ask for the shaft, tip or fletching."
         , case ArrowType.fromTyped draft of

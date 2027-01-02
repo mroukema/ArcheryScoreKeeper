@@ -80,7 +80,7 @@ require("./lib")(
     let s = await stored(p);
     check(
       JSON.stringify(s.arrows[0].arrow) ==
-        '{"name":"Yumi","diameter":8,"length":{"amount":95.5,"unit":"cm"},"shaft":{"name":"Bamboo","countsAs":["wood"]},"tip":null,"fletching":"feather"}' &&
+        '{"name":"Yumi","diameter":8,"length":{"amount":95.5,"unit":"cm"},"spine":"","weight":null,"tipWeight":null,"shaft":{"name":"Bamboo","countsAs":["wood"]},"tip":null,"fletching":"feather"}' &&
         s.arrowParts.length == 1,
       "stored " + JSON.stringify(s.arrows[0]),
     );

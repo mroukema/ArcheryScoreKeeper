@@ -42,11 +42,12 @@ import Units
 10. Bows and their accessories.
 11. Presets of accessories.
 12. Presets that more than one bow can have.
+13. Weights and spine of types of arrows.
 
 -}
 formatVersion : Int
 formatVersion =
-    12
+    13
 
 
 appName : String

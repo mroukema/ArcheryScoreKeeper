@@ -47,7 +47,7 @@ require("./lib")(
     await end(p);
     let s = await stored(p);
     check(
-      s.version == 12 &&
+      s.version == 13 &&
         s.rounds[0].bows.length == 0 &&
         !("bow" in s.rounds[0].ends[0]) &&
         !("bow" in s.rounds[0].currentEnd),
@@ -482,7 +482,7 @@ require("./lib")(
     const v = JSON.parse(fs.readFileSync(fixture("version-9.json"))),
       w = await stored(o);
     check(
-      w.version == 12 &&
+      w.version == 13 &&
         w.rounds.length == v.rounds.length &&
         w.bows.length == 0 &&
         JSON.stringify(w.rounds.map((x) => x.ends)) ==

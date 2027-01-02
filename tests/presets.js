@@ -14,6 +14,7 @@ require("./lib")(
     fixture,
     temp,
     address,
+    withoutEmpty,
   }) => {
     const url = (p, u) =>
       p
@@ -141,7 +142,7 @@ require("./lib")(
       };
     };
     check(
-      s.version == 12 &&
+      s.version == 13 &&
         H()
           .presets.map((x) => x.name)
           .join() == "Full,Bare,Woods" &&
@@ -295,8 +296,8 @@ require("./lib")(
     await press(o, "Metric");
     const w = await stored(o);
     check(
-      w.version == 12 &&
-        JSON.stringify(w.rounds) == JSON.stringify(v.rounds) &&
+      w.version == 13 &&
+        JSON.stringify(withoutEmpty(w.rounds)) == JSON.stringify(v.rounds) &&
         w.bows.every(
           (b, i) =>
             JSON.stringify({ ...b, presets: 0 }) ==
