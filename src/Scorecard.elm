@@ -1,14 +1,15 @@
-module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, decoder, encode, encodePositions, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, positions, positionsDecoder, rulesDecoder, total, xCount)
+module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, decoder, encode, encodePositions, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, positions, positionsDecoder, rescore, rulesDecoder, total, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
 
+import Decoding
 import Dict exposing (Dict)
 import Distance exposing (Distance)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Target exposing (Face(..), Rules)
-import Types exposing (FloatPosition, Score, Shot)
+import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
 
 
 
@@ -50,6 +51,22 @@ addEnd end scorecard =
 fromEnds : List End -> Scorecard
 fromEnds =
     List.foldl addEnd Dict.empty
+
+
+{-| The same arrows, but thicker or thinner. Scores without a position stay.
+-}
+rescore : Float -> Scorecard -> Scorecard
+rescore radius =
+    let
+        rescoreEntry rules entry =
+            case entry.pos of
+                Just pos ->
+                    { entry | score = (Target.scoreArrow rules (ArrowSpec radius pos)).score }
+
+                Nothing ->
+                    entry
+    in
+    Dict.map (\_ end -> { end | entries = List.map (rescoreEntry end.rules) end.entries })
 
 
 endTotal : End -> Int
@@ -162,20 +179,11 @@ rulesDecoder =
         distanceDecoder
 
 
-{-| Earlier versions did not have it. If it is there it has to be right.
+{-| Earlier versions did not have it.
 -}
 distanceDecoder : Decoder (Maybe Distance)
 distanceDecoder =
-    Decode.maybe (Decode.field "distance" Decode.value)
-        |> Decode.andThen
-            (\found ->
-                case found of
-                    Just _ ->
-                        Decode.field "distance" (Decode.nullable Distance.decoder)
-
-                    Nothing ->
-                        Decode.succeed Nothing
-            )
+    Decoding.optional "distance" (Decode.nullable Distance.decoder) Nothing
 
 
 faceDecoder : Decoder Face

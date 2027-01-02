@@ -1,9 +1,10 @@
-module Format exposing (Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
+module Format exposing (ArrowRule(..), Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
 
 {-| Prescribed rounds: how many ends of how many arrows, on which targets and
 from which distances.
 -}
 
+import ArrowType exposing (ArrowType)
 import Distance exposing (Distance, Unit(..))
 import Target exposing (Face(..), Rules)
 
@@ -13,7 +14,17 @@ import Target exposing (Face(..), Rules)
 type alias Format =
     { name : String
     , stages : List Stage
+    , arrowRule : ArrowRule
     }
+
+
+{-| Which type of arrows may be used: any, any but the same for the whole round,
+or only this one.
+-}
+type ArrowRule
+    = AnyArrows
+    | FixedOnceStarted
+    | Only ArrowType
 
 
 {-| A number of ends that are all the same. Without a distance in the rules it
@@ -41,6 +52,9 @@ maxArrows =
 builtIn : List Format
 builtIn =
     let
+        free name stages =
+            Format name stages AnyArrows
+
         on face distance =
             { face = face, innerX = False, distance = distance }
 
@@ -50,18 +64,18 @@ builtIn =
         yards amount =
             Just (Distance amount Yards)
     in
-    [ Format "WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 20 3 ]
-    , Format "Half WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 10 3 ]
-    , Format "WA 720 Outdoor" [ Stage (on TenRing Nothing) 12 6 ]
-    , Format "Half WA 720 Outdoor" [ Stage (on TenRing Nothing) 6 6 ]
-    , Format "Field, 24 targets" [ Stage (on Field Nothing) 24 3 ]
-    , Format "Field, 12 targets" [ Stage (on Field Nothing) 12 3 ]
-    , Format "Field, 30 to 90 m"
+    [ free "WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 20 3 ]
+    , free "Half WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 10 3 ]
+    , free "WA 720 Outdoor" [ Stage (on TenRing Nothing) 12 6 ]
+    , free "Half WA 720 Outdoor" [ Stage (on TenRing Nothing) 6 6 ]
+    , free "Field, 24 targets" [ Stage (on Field Nothing) 24 3 ]
+    , free "Field, 12 targets" [ Stage (on Field Nothing) 12 3 ]
+    , free "Field, 30 to 90 m"
         [ Stage (on Field (metres 30)) 4 3
         , Stage (on Field (metres 60)) 4 3
         , Stage (on Field (metres 90)) 4 3
         ]
-    , Format "Animals, one arrow each"
+    , free "Animals, one arrow each"
         [ Stage (on Bear (yards 60)) 1 1
         , Stage (on Squirrel (yards 20)) 1 1
         , Stage (on Bear (yards 50)) 1 1
@@ -117,13 +131,20 @@ arrowsPerEnd { ends, arrows } =
 describe : Format -> String
 describe format =
     let
-        most =
-            "maximum " ++ String.fromInt (maxScore format)
+        end =
+            ("maximum " ++ String.fromInt (maxScore format))
+                :: (case format.arrowRule of
+                        Only arrow ->
+                            [ "only with " ++ ArrowType.toString arrow ++ " arrows" ]
+
+                        _ ->
+                            []
+                   )
     in
     String.join ", " <|
         case format.stages of
             [ stage ] ->
-                [ Target.describe stage.rules, arrowsPerEnd stage, most ]
+                [ Target.describe stage.rules, arrowsPerEnd stage ] ++ end
 
             stages ->
                 let
@@ -138,7 +159,7 @@ describe format =
                         else
                             List.map Distance.toString distances
                        )
-                    ++ [ most ]
+                    ++ end
 
 
 distinct : List a -> List a

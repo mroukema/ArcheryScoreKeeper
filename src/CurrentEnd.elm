@@ -1,4 +1,4 @@
-module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, removeArrow, rescore, scores, subscriptions, update)
+module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, removeArrow, rescore, scores, subscriptions, update, withRadius)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
@@ -22,10 +22,11 @@ import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
 -- Model
 
 
-{-| `limit` is how many arrows the end must have. Without it, it can be any number.
+{-| `radius` is that of the arrows, in target units. `limit` is how many arrows the end must have. Without it, it can be any number.
 -}
 type alias Model =
-    { shots : Dict Int Shot
+    { radius : Float
+    , shots : Dict Int Shot
     , limit : Maybe Int
     , selected : Maybe Int
     , drag : Maybe Drag
@@ -77,9 +78,10 @@ type alias Drag =
     }
 
 
-init : Maybe Int -> Model
-init limit =
-    { shots = Dict.empty
+init : Float -> Maybe Int -> Model
+init radius limit =
+    { radius = radius
+    , shots = Dict.empty
     , limit = limit
     , selected = Just 1
     , drag = Nothing
@@ -117,13 +119,13 @@ positions model =
 
 {-| An end with arrows already placed, ready for the next one if there is room.
 -}
-fromPositions : Rules -> Maybe Int -> List FloatPosition -> Model
-fromPositions rules limit placed =
+fromPositions : Rules -> Float -> Maybe Int -> List FloatPosition -> Model
+fromPositions rules radius limit placed =
     let
         model =
             List.take (Maybe.withDefault (List.length placed) limit) placed
                 |> List.indexedMap (\index pos -> ( index + 1, pos ))
-                |> List.foldl (\( index, pos ) -> setShot rules index pos) (init limit)
+                |> List.foldl (\( index, pos ) -> setShot rules index pos) (init radius limit)
     in
     { model | selected = firstEmpty model }
 
@@ -132,7 +134,14 @@ fromPositions rules limit placed =
 -}
 rescore : Rules -> Model -> Model
 rescore rules model =
-    fromPositions rules model.limit (positions model)
+    withRadius rules model.radius model
+
+
+{-| The same arrows, but thicker or thinner.
+-}
+withRadius : Rules -> Float -> Model -> Model
+withRadius rules radius model =
+    fromPositions rules radius model.limit (positions model)
 
 
 {-| Take away the selected arrow, or the last one if the selected one is still
@@ -609,7 +618,7 @@ setShot : Rules -> Int -> FloatPosition -> Model -> Model
 setShot rules index pos model =
     let
         shot =
-            Arrow.defaultArrow pos
+            ArrowSpec model.radius pos
                 |> Target.scoreArrow rules
     in
     { model | shots = Dict.insert index shot model.shots }
@@ -674,7 +683,7 @@ overlay rules model =
         shots =
             case ( aimed, model.selected ) of
                 ( Just point, Just index ) ->
-                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow rules (Arrow.defaultArrow point))) model.shots
+                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow rules (ArrowSpec model.radius point))) model.shots
 
                 _ ->
                     model.shots
@@ -682,7 +691,7 @@ overlay rules model =
         newArrow =
             case ( aimed, firstEmpty model ) of
                 ( Just point, Just _ ) ->
-                    [ Arrow.defaultArrow point ]
+                    [ ArrowSpec model.radius point ]
 
                 _ ->
                     []

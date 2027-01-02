@@ -1,4 +1,4 @@
-module Ui exposing (button, card, choice, colors, dangerButton, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, primaryButton, scoreChip, xLineOption)
+module Ui exposing (button, card, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
@@ -193,6 +193,13 @@ xLineOption toMsg rules =
 inputStyle : List (Attribute msg)
 inputStyle =
     [ Border.rounded 8, Border.color colors.line, paddingXY 12 12, Font.size 16 ]
+
+
+{-| Phones then show a keyboard with numbers and a decimal point or comma.
+-}
+decimalInputStyle : List (Attribute msg)
+decimalInputStyle =
+    inputStyle ++ [ Font.center, htmlAttribute (HtmlAttr.attribute "inputmode" "decimal") ]
 
 
 {-| Phones then show a keyboard with numbers.

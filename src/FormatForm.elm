@@ -3,12 +3,13 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
+import ArrowType exposing (ArrowType)
 import DistanceField
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Format exposing (Format, Stage)
+import Format exposing (ArrowRule(..), Format, Stage)
 import Target exposing (Rules)
 import Ui
 
@@ -19,6 +20,7 @@ type alias Model =
     { name : String
     , parts : List Part
     , open : Int
+    , arrowRule : ArrowRule
     }
 
 
@@ -39,6 +41,7 @@ type Msg
     | Added
     | Removed
     | MovedUp
+    | ChoseArrowRule ArrowRule
 
 
 blank : Model
@@ -52,6 +55,7 @@ blank =
           }
         ]
     , open = 0
+    , arrowRule = AnyArrows
     }
 
 
@@ -69,6 +73,7 @@ fromFormat format =
             )
             format.stages
     , open = 0
+    , arrowRule = format.arrowRule
     }
 
 
@@ -87,6 +92,9 @@ update msg model =
     case msg of
         Named name ->
             { model | name = name }
+
+        ChoseArrowRule rule ->
+            { model | arrowRule = rule }
 
         Opened index ->
             { model | open = index }
@@ -128,7 +136,7 @@ toFormat model =
             List.filterMap toStage model.parts
 
         format =
-            Format (String.trim model.name) stages
+            Format (String.trim model.name) stages model.arrowRule
     in
     if format.name == "" then
         Err "Give the round a name to save it."
@@ -168,8 +176,10 @@ number most typed =
             )
 
 
-view : Model -> Element Msg
-view model =
+{-| The arrows are the ones to choose from, with the shooter's default first.
+-}
+view : List ArrowType -> Model -> Element Msg
+view arrows model =
     let
         single =
             List.length model.parts == 1
@@ -193,7 +203,9 @@ view model =
                         closedPartCard index part
                 )
                 model.parts
-            ++ [ Ui.button Added "Add a part with another target or distance"
+            ++ [ Ui.muted "For a mix of targets or distances, add more parts."
+               , Ui.button Added "Add another part"
+               , arrowRuleCard arrows model.arrowRule
                , Ui.muted <|
                     case toFormat model of
                         Ok format ->
@@ -203,6 +215,51 @@ view model =
                             problem
                ]
         )
+
+
+arrowRuleCard : List ArrowType -> ArrowRule -> Element Msg
+arrowRuleCard arrows rule =
+    let
+        ( only, choices ) =
+            case rule of
+                Only arrow ->
+                    ( Just arrow
+                    , if List.member arrow arrows then
+                        arrows
+
+                      else
+                        -- Changed or deleted since the round was made.
+                        arrow :: arrows
+                    )
+
+                _ ->
+                    ( Nothing, arrows )
+    in
+    Ui.card []
+        [ Ui.option "Type of arrows"
+            [ Ui.choice (rule == AnyArrows) (ChoseArrowRule AnyArrows) "Any"
+            , Ui.choice (rule == FixedOnceStarted) (ChoseArrowRule FixedOnceStarted) "Same all round"
+            , Ui.choice (only /= Nothing)
+                (ChoseArrowRule (Only (Maybe.withDefault (Maybe.withDefault ArrowType.standard (List.head arrows)) only)))
+                "Only one type"
+            ]
+        , Ui.muted <|
+            case rule of
+                AnyArrows ->
+                    "The shooter can change arrows during the round."
+
+                FixedOnceStarted ->
+                    "The shooter chooses, but cannot change after the first end."
+
+                Only _ ->
+                    "The round can only be shot with these arrows:"
+        , if only == Nothing then
+            none
+
+          else
+            wrappedRow [ width fill, spacing 8 ]
+                (List.map (\arrow -> Ui.choice (only == Just arrow) (ChoseArrowRule (Only arrow)) (ArrowType.toString arrow)) choices)
+        ]
 
 
 partName : Int -> String
