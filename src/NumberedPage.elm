@@ -36,7 +36,6 @@ type alias Draft =
     , label : String
     , weight : String
     , unit : WeightUnit
-    , description : String
     , notes : String
     , inUse : Bool
     , color : Maybe ArrowColor
@@ -54,7 +53,6 @@ toDraft units id single =
     , label = single.label
     , weight = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) single.weight)
     , unit = Maybe.withDefault (Units.weight units) (Maybe.map .unit single.weight)
-    , description = single.description
     , notes = single.notes
     , inUse = single.inUse
     , color = single.color
@@ -81,7 +79,7 @@ fromDraft singles draft =
 
         ( Nothing, False ) ->
             SingleArrow.parseWeight draft.unit draft.weight
-                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.description) (String.trim draft.notes) draft.inUse draft.color)
+                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.notes) draft.inUse draft.color)
 
 
 type alias Messages msg =
@@ -178,7 +176,6 @@ singleRow onEdit { single } =
                   else
                     "Not in use"
                 , Maybe.withDefault "" (Maybe.map SingleArrow.weightToString single.weight)
-                , single.description
                 ]
     in
     row
@@ -232,12 +229,6 @@ form messages singles model draft =
                     (\unit -> Ui.choice (draft.unit == unit) (change { draft | unit = unit }) (SingleArrow.unitName unit))
                     SingleArrow.units
             )
-        , Input.text Ui.inputStyle
-            { onChange = \description -> change { draft | description = description }
-            , text = draft.description
-            , placeholder = Nothing
-            , label = Input.labelAbove [ Font.semiBold ] (text "Description")
-            }
         , Input.multiline (Element.height (shrink |> minimum 110) :: Ui.inputStyle)
             { onChange = \notes -> change { draft | notes = notes }
             , text = draft.notes

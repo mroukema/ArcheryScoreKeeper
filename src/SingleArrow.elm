@@ -15,7 +15,6 @@ not in use, but keep their results.
 type alias SingleArrow =
     { label : String
     , weight : Maybe Weight
-    , description : String
     , notes : String
     , inUse : Bool
     , color : Maybe ArrowColor
@@ -47,7 +46,6 @@ plain : String -> SingleArrow
 plain label =
     { label = label
     , weight = Nothing
-    , description = ""
     , notes = ""
     , inUse = True
     , color = Nothing
@@ -201,7 +199,6 @@ encode single =
             Nothing ->
                 Encode.null
       )
-    , ( "description", Encode.string single.description )
     , ( "notes", Encode.string single.notes )
     , ( "inUse", Encode.bool single.inUse )
     , ( "color", Maybe.withDefault Encode.null (Maybe.map ArrowColor.encode single.color) )
@@ -210,13 +207,22 @@ encode single =
 
 decoder : Decoder SingleArrow
 decoder =
-    Decode.map6 SingleArrow
+    Decode.map5 SingleArrow
         (Decode.field "label" labelDecoder)
         (Decode.field "weight" (Decode.nullable weightDecoder))
-        (Decode.field "description" Decode.string)
-        (Decode.field "notes" Decode.string)
+        notesDecoder
         (Decode.field "inUse" Decode.bool)
         colorDecoder
+
+
+{-| Before version 9 there was a description too. It is now the start of the notes.
+-}
+notesDecoder : Decoder String
+notesDecoder =
+    Decode.map2
+        (\description notes -> String.join "\n" (List.filter ((/=) "") [ description, notes ]))
+        (Decoding.optional "description" Decode.string "")
+        (Decode.field "notes" Decode.string)
 
 
 {-| Version 7 did not have it.
