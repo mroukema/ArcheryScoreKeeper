@@ -3,6 +3,7 @@ module SingleArrow exposing (SingleArrow, Tag, Weight, WeightUnit(..), assign, d
 {-| One arrow of a type, for shooters who number their arrows to compare them.
 -}
 
+import ArrowColor exposing (ArrowColor)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
@@ -17,14 +18,17 @@ type alias SingleArrow =
     , description : String
     , notes : String
     , inUse : Bool
+    , color : Maybe ArrowColor
     }
 
 
-{-| What a shot knows of its arrow. The label is a copy.
+{-| What a shot knows of its arrow. The label and color are
+copies.
 -}
 type alias Tag =
     { id : String
     , label : String
+    , color : Maybe ArrowColor
     }
 
 
@@ -46,10 +50,11 @@ plain label =
     , description = ""
     , notes = ""
     , inUse = True
+    , color = Nothing
     }
 
 
-{-| It has to fit on an arrow on the target.
+{-| It has to fit next to an arrow on the target.
 -}
 labelProblem : String -> Maybe String
 labelProblem label =
@@ -199,17 +204,26 @@ encode single =
     , ( "description", Encode.string single.description )
     , ( "notes", Encode.string single.notes )
     , ( "inUse", Encode.bool single.inUse )
+    , ( "color", Maybe.withDefault Encode.null (Maybe.map ArrowColor.encode single.color) )
     ]
 
 
 decoder : Decoder SingleArrow
 decoder =
-    Decode.map5 SingleArrow
+    Decode.map6 SingleArrow
         (Decode.field "label" labelDecoder)
         (Decode.field "weight" (Decode.nullable weightDecoder))
         (Decode.field "description" Decode.string)
         (Decode.field "notes" Decode.string)
         (Decode.field "inUse" Decode.bool)
+        colorDecoder
+
+
+{-| Version 7 did not have it.
+-}
+colorDecoder : Decoder (Maybe ArrowColor)
+colorDecoder =
+    Decoding.optional "color" (Decode.nullable ArrowColor.decoder) Nothing
 
 
 labelDecoder : Decoder String
@@ -256,8 +270,14 @@ weightDecoder =
 encodeTag : Maybe Tag -> List ( String, Encode.Value )
 encodeTag maybeTag =
     case maybeTag of
-        Just { id, label } ->
-            [ ( "single", Encode.object [ ( "id", Encode.string id ), ( "label", Encode.string label ) ] ) ]
+        Just { id, label, color } ->
+            [ ( "single"
+              , Encode.object
+                    ([ ( "id", Encode.string id ), ( "label", Encode.string label ) ]
+                        ++ Maybe.withDefault [] (Maybe.map (\used -> [ ( "color", ArrowColor.encode used ) ]) color)
+                    )
+              )
+            ]
 
         Nothing ->
             []
@@ -266,8 +286,9 @@ encodeTag maybeTag =
 tagDecoder : Decoder (Maybe Tag)
 tagDecoder =
     Decoding.optional "single"
-        (Decode.map2 (\id label -> Just (Tag id label))
+        (Decode.map3 (\id label color -> Just (Tag id label color))
             (Decode.field "id" Decode.string)
             (Decode.field "label" labelDecoder)
+            colorDecoder
         )
         Nothing

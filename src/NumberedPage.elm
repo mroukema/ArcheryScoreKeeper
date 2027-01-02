@@ -4,6 +4,7 @@ module NumberedPage exposing (Model, init, view)
 results.
 -}
 
+import ArrowColor exposing (ArrowColor)
 import ArrowType
 import Element exposing (Element, alignRight, column, el, fill, minimum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border
@@ -37,6 +38,7 @@ type alias Draft =
     , description : String
     , notes : String
     , inUse : Bool
+    , color : Maybe ArrowColor
     }
 
 
@@ -54,6 +56,7 @@ toDraft id single =
     , description = single.description
     , notes = single.notes
     , inUse = single.inUse
+    , color = single.color
     }
 
 
@@ -77,7 +80,7 @@ fromDraft singles draft =
 
         ( Nothing, False ) ->
             SingleArrow.parseWeight draft.unit draft.weight
-                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.description) (String.trim draft.notes) draft.inUse)
+                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.description) (String.trim draft.notes) draft.inUse draft.color)
 
 
 type alias Messages msg =
@@ -184,7 +187,7 @@ singleRow onEdit { single } =
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
         , Border.color Ui.colors.line
         ]
-        [ el [ width (shrink |> minimum 36), Font.bold, Font.size 18 ] (text single.label)
+        [ el [ width (shrink |> minimum 36) ] (Ui.arrowNumber [ Font.bold, Font.size 18 ] single)
         , el [ width fill ] (Ui.muted (String.join ", " details))
         , Ui.labelledButton ("Edit arrow " ++ single.label) onEdit "Edit"
         ]
@@ -212,6 +215,11 @@ form messages singles model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Number")
             }
+        , Ui.option "Color"
+            (Ui.choice (draft.color == Nothing) (change { draft | color = Nothing }) "None"
+                :: List.map (\color -> Ui.colorChoice (draft.color == Just color) (change { draft | color = Just color }) color) ArrowColor.all
+            )
+        , Ui.muted "If you choose one, such as that of the nock, the arrow and its number have this color on the target."
         , Ui.option "Weight"
             (Input.text (width (px 100) :: Ui.decimalInputStyle)
                 { onChange = \weight -> change { draft | weight = weight }

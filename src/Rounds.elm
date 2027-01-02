@@ -33,12 +33,13 @@ type alias Store =
     , defaultArrow : Maybe String
     , parts : Dict String CustomPart
     , singles : Dict String CustomSingle
+    , showLabels : Bool
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -127,7 +128,7 @@ singlesFor store arrow =
         { id } :: _ ->
             singlesOf id store
                 |> List.filter (.single >> .inUse)
-                |> List.map (\item -> Tag item.id item.single.label)
+                |> List.map (\item -> Tag item.id item.single.label item.single.color)
 
         [] ->
             []
@@ -148,7 +149,7 @@ addSingles now set count store =
     { store | singles = List.foldl add store.singles (List.range 1 count) }
 
 
-{-| Rounds show the new label too.
+{-| Rounds show the new label and color too.
 -}
 saveSingle : CustomSingle -> Store -> Store
 saveSingle item store =
@@ -166,7 +167,7 @@ updateLabels store =
         update tag =
             case Dict.get tag.id store.singles of
                 Just { single } ->
-                    { tag | label = single.label }
+                    { tag | label = single.label, color = single.color }
 
                 Nothing ->
                     tag
@@ -594,7 +595,7 @@ merge incoming existing =
                 existing.defaultArrow
     in
     -- Both may have used a different version of the same type.
-    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles))) roundCounts formatCounts arrowCounts partCounts singleCounts
+    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles existing.showLabels))) roundCounts formatCounts arrowCounts partCounts singleCounts
 
 
 mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
@@ -628,11 +629,12 @@ mergeById incoming existing =
 5.  More than one type of arrows in a round.
 6.  Sizes of targets.
 7.  Numbered arrows.
+8.  Colors of numbered arrows, and whether their numbers are on the target.
 
 -}
 formatVersion : Int
 formatVersion =
-    7
+    8
 
 
 appName : String
@@ -652,6 +654,7 @@ encode store =
             , ( "defaultArrow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultArrow) )
             , ( "arrowParts", Encode.list encodeCustomPart (Dict.values store.parts) )
             , ( "singleArrows", Encode.list encodeCustomSingle (Dict.values store.singles) )
+            , ( "showArrowLabels", Encode.bool store.showLabels )
             ]
 
 
@@ -789,13 +792,14 @@ decode json =
 
 storeDecoder : Decoder Format -> Decoder Store
 storeDecoder decodeFormat =
-    Decode.map6 Store
+    Decode.map7 Store
         (Decode.field "rounds" (byId (recordDecoder decodeFormat)))
         (Decode.field "formats" (byId (customFormatDecoder decodeFormat)))
         (Decoding.optional "arrows" (byId customArrowDecoder) Dict.empty)
         (Decoding.optional "defaultArrow" (Decode.nullable Decode.string) Nothing)
         (Decoding.optional "arrowParts" (byId customPartDecoder) Dict.empty)
         (Decoding.optional "singleArrows" (byId customSingleDecoder) Dict.empty)
+        (Decoding.optional "showArrowLabels" Decode.bool True)
 
 
 versionDecoder : Decoder Int

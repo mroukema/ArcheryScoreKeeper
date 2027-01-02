@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Arrow
+import ArrowLabels
 import ArrowLength
 import ArrowPart exposing (Part, PartType)
 import ArrowType exposing (ArrowType)
@@ -26,6 +27,7 @@ import Rounds exposing (CustomArrow, CustomFormat, CustomSingle, Kind(..), Recor
 import Scorecard exposing (End)
 import SingleArrow exposing (SingleArrow, Tag)
 import SizeField
+import Svg exposing (Svg)
 import Target exposing (Face, Rules)
 import Task
 import Time exposing (Posix)
@@ -130,6 +132,7 @@ type Msg
     | SelectedArrow Int
     | PickedSingle (Maybe Tag)
     | ChoseTracking Bool
+    | ChoseLabels Bool
     | ChangedNumbered NumberedPage.Model
     | AddedSingles Int
     | CreatedSingles Int Posix
@@ -663,6 +666,13 @@ update msg model =
                     in
                     saveRecord changed
                         { model | page = RoundPage { open | currentEnd = CurrentEnd.withQuivers (quivers model.store changed) open.currentEnd } }
+
+        ChoseLabels shown ->
+            let
+                store =
+                    model.store
+            in
+            saveStore { store | showLabels = shown } model
 
         ChangedNumbered page ->
             case model.page of
@@ -1446,6 +1456,16 @@ arrowsPage model forms =
         ]
 
 
+{-| Without them the target shows only the arrows, in their colors if they have them.
+-}
+labelSwitch : Store -> Element Msg
+labelSwitch store =
+    Ui.option "Numbers on the target"
+        [ Ui.choice store.showLabels (ChoseLabels True) "Show"
+        , Ui.choice (not store.showLabels) (ChoseLabels False) "Hide"
+        ]
+
+
 numberedPage : Model -> NumberedPage.Model -> Element Msg
 numberedPage model page =
     narrowPage <|
@@ -1464,6 +1484,12 @@ numberedPage model page =
                         model.store
                         custom
                         page
+                    ++ [ if List.isEmpty (Rounds.singlesOf page.set model.store) then
+                            none
+
+                         else
+                            Ui.card [] [ labelSwitch model.store ]
+                       ]
 
             Nothing ->
                 [ backLink arrowsUrl "Your arrows"
@@ -1874,10 +1900,10 @@ roundPage screen model open record =
 
         target =
             if done then
-                Target.targetElement targetSize shownSpot.face (shotArrows shownSpot record)
+                Target.targetElement targetSize shownSpot.face (shotArrows model.store.showLabels shownSpot record)
 
             else
-                Target.targetElement targetSize open.rules.face (CurrentEnd.overlay open.rules open.currentEnd)
+                Target.targetElement targetSize open.rules.face (CurrentEnd.overlay model.store.showLabels open.rules open.currentEnd)
                     |> Element.map CurrentEndMsg
 
         -- Show one target at a time, at first the last one used.
@@ -2079,9 +2105,16 @@ setupCard store open record typed =
           else
             none
         , if open.editing == Nothing && not (List.isEmpty (numberedTypes store record)) then
-            Ui.option "Arrow numbers"
-                [ Ui.choice record.tracksSingles (ChoseTracking True) "Keep track"
-                , Ui.choice (not record.tracksSingles) (ChoseTracking False) "Not in this round"
+            column [ width fill, spacing 12 ]
+                [ Ui.option "Arrow numbers"
+                    [ Ui.choice record.tracksSingles (ChoseTracking True) "Keep track"
+                    , Ui.choice (not record.tracksSingles) (ChoseTracking False) "Not in this round"
+                    ]
+                , if record.tracksSingles then
+                    labelSwitch store
+
+                  else
+                    none
                 ]
 
           else
@@ -2111,13 +2144,26 @@ spots record =
             []
 
 
-{-| Where the arrows of all ends on this target landed.
+{-| Where the arrows of all ends on this target landed. Their numbers are only
+shown if there are few enough.
 -}
-shotArrows spot record =
-    Dict.values record.scorecard
-        |> List.filter (\end -> spotOf end.rules == spot)
-        |> List.concatMap .entries
-        |> List.filterMap (\{ pos, arrow, single } -> Maybe.map (\place -> Arrow.arrow [] { selected = False, magnified = False, label = Maybe.map .label single } (Target.place spot place arrow)) pos)
+shotArrows : Bool -> Spot -> Record -> List (Svg msg)
+shotArrows showLabels spot record =
+    let
+        items =
+            Dict.values record.scorecard
+                |> List.filter (\end -> spotOf end.rules == spot)
+                |> List.concatMap .entries
+                |> List.filterMap (\{ pos, arrow, single } -> Maybe.map (\place -> { arrow = Target.place spot place arrow, single = single }) pos)
+
+        labels =
+            if showLabels && List.length items <= ArrowLabels.most then
+                ArrowLabels.view (Target.viewBox spot.face) { still = items, moving = [] }
+
+            else
+                []
+    in
+    labels ++ List.map (\{ arrow, single } -> Arrow.arrow [] { selected = False, color = Maybe.andThen .color single } arrow) items
 
 
 {-| The types of arrows in the round, with the one for the next arrows unless
@@ -2231,18 +2277,18 @@ currentEndCard store open record =
             else
                 column [ spacing 2, alignTop ]
                     [ el [ centerX ] (chip index score)
-                    , el
+                    , Ui.arrowNumber
                         [ centerX
                         , Font.size 14
                         , Font.semiBold
-                        , Font.color <|
+                        , Element.alpha <|
                             if score == Nothing then
-                                Ui.colors.muted
+                                0.6
 
                             else
-                                Ui.colors.ink
+                                1
                         ]
-                        (text (Maybe.withDefault "–" (Maybe.map .label single)))
+                        (Maybe.withDefault { id = "", label = "–", color = Nothing } single)
                     ]
 
         pickSingle =
@@ -2441,10 +2487,10 @@ endRow screen open mixed canEdit endNumber end running =
                             (List.map
                                 (\entry ->
                                     case entry.single of
-                                        Just { label } ->
+                                        Just single ->
                                             column [ spacing 1, alignTop ]
                                                 [ Ui.scoreChip chipSize end.rules.face (Just entry.score)
-                                                , el [ centerX, Font.size 12, Font.color Ui.colors.muted ] (text label)
+                                                , Ui.arrowNumber [ centerX, Font.size 12 ] single
                                                 ]
 
                                         Nothing ->
