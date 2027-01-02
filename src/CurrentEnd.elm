@@ -676,7 +676,7 @@ toShot : Rules -> ArrowType -> FloatPosition -> Shot
 toShot rules arrowType pos =
     let
         { arrow, score } =
-            Target.scoreArrow rules (ArrowType.at pos arrowType)
+            Target.scoreArrow rules (Target.place rules pos arrowType)
     in
     Shot arrow score arrowType
 
@@ -748,7 +748,7 @@ overlay rules model =
         newArrow =
             case ( aimed, firstEmpty model ) of
                 ( Just point, Just _ ) ->
-                    [ ArrowType.at point model.next ]
+                    [ Target.place rules point model.next ]
 
                 _ ->
                     []
