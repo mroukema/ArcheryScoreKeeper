@@ -1,4 +1,4 @@
-module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
+module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
@@ -9,6 +9,7 @@ import Dict exposing (Dict)
 import Distance exposing (Distance)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
+import SingleArrow exposing (Tag)
 import Target exposing (Face(..), Rules)
 import Types exposing (ArrowSpec, FloatPosition, Score)
 
@@ -37,12 +38,13 @@ type alias Entry =
     { score : Score
     , pos : Maybe FloatPosition
     , arrow : ArrowType
+    , single : Maybe Tag
     }
 
 
-endFromShots : Rules -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType } -> End
+endFromShots : Rules -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType, single : Maybe Tag } -> End
 endFromShots rules shots =
-    End rules (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType) shots)
+    End rules (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType shot.single) shots)
 
 
 addEnd : End -> Scorecard -> Scorecard
@@ -55,11 +57,16 @@ fromEnds =
     List.foldl addEnd Dict.empty
 
 
-{-| The same arrows as if they were of this type. Scores without a position stay.
+{-| The same arrows as if they were of this type, with these numbered ones. Scores
+without a position stay.
 -}
-useForAll : ArrowType -> Scorecard -> Scorecard
-useForAll arrow =
-    Dict.map (\_ end -> { end | entries = List.map (\entry -> rescore end.rules { entry | arrow = arrow }) end.entries })
+useForAll : List Tag -> ArrowType -> Scorecard -> Scorecard
+useForAll tags arrow =
+    let
+        change rules entry single =
+            rescore rules { entry | arrow = arrow, single = single }
+    in
+    Dict.map (\_ end -> { end | entries = List.map2 (change end.rules) end.entries (SingleArrow.assign tags (List.map .single end.entries)) })
 
 
 rescore : Rules -> Entry -> Entry
@@ -84,6 +91,11 @@ withRules rules end =
 mapArrows : (ArrowType -> ArrowType) -> Scorecard -> Scorecard
 mapArrows change =
     Dict.map (\_ end -> { end | entries = List.map (\entry -> { entry | arrow = change entry.arrow }) end.entries })
+
+
+mapSingles : (Tag -> Tag) -> Scorecard -> Scorecard
+mapSingles change =
+    Dict.map (\_ end -> { end | entries = List.map (\entry -> { entry | single = Maybe.map change entry.single }) end.entries })
 
 
 {-| The type of every arrow, in the order they were shot.
@@ -121,7 +133,7 @@ arrowCount scorecard =
 -}
 placed : End -> Maybe (List Placed)
 placed end =
-    List.foldr (\entry rest -> Maybe.map2 (::) (Maybe.map (\pos -> Placed pos entry.arrow) entry.pos) rest) (Just []) end.entries
+    List.foldr (\entry rest -> Maybe.map2 (::) (Maybe.map (\pos -> Placed pos entry.arrow entry.single) entry.pos) rest) (Just []) end.entries
 
 
 
@@ -167,19 +179,20 @@ faceId face =
 
 
 encodeEntry : (ArrowType -> List ( String, Encode.Value )) -> Entry -> Encode.Value
-encodeEntry encodeArrow { score, pos, arrow } =
+encodeEntry encodeArrow { score, pos, arrow, single } =
     Encode.object
         ([ ( "label", Encode.string score.label )
          , ( "value", Encode.int score.value )
          ]
             ++ Maybe.withDefault [] (Maybe.map encodePosition pos)
             ++ encodeArrow arrow
+            ++ SingleArrow.encodeTag single
         )
 
 
 encodePlaced : (ArrowType -> List ( String, Encode.Value )) -> List Placed -> Encode.Value
 encodePlaced encodeArrow =
-    Encode.list (\{ pos, arrow } -> Encode.object (encodePosition pos ++ encodeArrow arrow))
+    Encode.list (\{ pos, arrow, single } -> Encode.object (encodePosition pos ++ encodeArrow arrow ++ SingleArrow.encodeTag single))
 
 
 encodePosition : FloatPosition -> List ( String, Encode.Value )
@@ -249,18 +262,19 @@ entriesDecoder arrowDecoder =
 
 entryDecoder : Decoder ArrowType -> Decoder Entry
 entryDecoder arrowDecoder =
-    Decode.map3 Entry
+    Decode.map4 Entry
         (Decode.map2 Score
             (Decode.field "label" Decode.string)
             (Decode.field "value" Decode.int)
         )
         (Decode.maybe positionDecoder)
         arrowDecoder
+        SingleArrow.tagDecoder
 
 
 placedDecoder : Decoder ArrowType -> Decoder (List Placed)
 placedDecoder arrowDecoder =
-    Decode.list (Decode.map2 Placed positionDecoder arrowDecoder)
+    Decode.list (Decode.map3 Placed positionDecoder arrowDecoder SingleArrow.tagDecoder)
 
 
 positionDecoder : Decoder FloatPosition

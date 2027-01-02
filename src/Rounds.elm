@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart, sizeIsOpen, useForAll)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, CustomSingle, Kind(..), Merged, Problem(..), Record, ShotResult, Store, addSingles, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, removeSingle, results, savePart, saveSingle, singlesFor, singlesOf, sizeIsOpen, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -14,8 +14,10 @@ import Format exposing (Format, Stage)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Scorecard exposing (End, Scorecard)
-import Target exposing (Rules)
+import SingleArrow exposing (SingleArrow, Tag)
+import Target exposing (Face, Rules)
 import Time exposing (Posix)
+import Types exposing (Score)
 
 
 
@@ -30,19 +32,21 @@ type alias Store =
     , arrows : Dict String CustomArrow
     , defaultArrow : Maybe String
     , parts : Dict String CustomPart
+    , singles : Dict String CustomSingle
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
 app kept the date have no `started`. `updated` tells which copy of a round is
 the latest when importing. `arrow` is for the arrows still to be shot. The
 ones that were shot have their own, so types can be mixed. All are copies, so
-that later changes do not affect the round.
+that later changes do not affect the round. With `tracksSingles` the numbers of
+arrows are filled in, if they have them.
 -}
 type alias Record =
     { id : String
@@ -54,6 +58,7 @@ type alias Record =
     , rules : Rules
     , currentEnd : List Placed
     , arrow : ArrowType
+    , tracksSingles : Bool
     }
 
 
@@ -88,6 +93,124 @@ type alias CustomPart =
     , part : Part
     , partType : PartType
     }
+
+
+{-| A numbered arrow. `set` is the id of the type of arrows it belongs to.
+-}
+type alias CustomSingle =
+    { id : String
+    , updated : Posix
+    , set : String
+    , single : SingleArrow
+    }
+
+
+{-| The numbered arrows of a type, in order.
+-}
+singlesOf : String -> Store -> List CustomSingle
+singlesOf set store =
+    Dict.values store.singles
+        |> List.filter (\item -> item.set == set)
+        |> SingleArrow.inOrder (.single >> .label)
+
+
+{-| The ones to shoot with. A round has a copy of the type of arrows, so if that
+was changed since it is found by name.
+-}
+singlesFor : Store -> ArrowType -> List Tag
+singlesFor store arrow =
+    let
+        named =
+            List.filter (\item -> String.toLower item.arrow.name == String.toLower arrow.name) (Dict.values store.arrows)
+    in
+    case List.filter (\item -> item.arrow == arrow) (Dict.values store.arrows) ++ named of
+        { id } :: _ ->
+            singlesOf id store
+                |> List.filter (.single >> .inUse)
+                |> List.map (\item -> Tag item.id item.single.label)
+
+        [] ->
+            []
+
+
+{-| Number arrows from 1. The same arrows get the same ids on every device.
+-}
+addSingles : Posix -> String -> Int -> Store -> Store
+addSingles now set count store =
+    let
+        add number singles =
+            let
+                id =
+                    set ++ "-" ++ String.fromInt number
+            in
+            Dict.insert id (CustomSingle id now set (SingleArrow.plain (String.fromInt number))) singles
+    in
+    { store | singles = List.foldl add store.singles (List.range 1 count) }
+
+
+{-| Rounds show the new label too.
+-}
+saveSingle : CustomSingle -> Store -> Store
+saveSingle item store =
+    updateLabels { store | singles = Dict.insert item.id item store.singles }
+
+
+removeSingle : String -> Store -> Store
+removeSingle id store =
+    { store | singles = Dict.remove id store.singles }
+
+
+updateLabels : Store -> Store
+updateLabels store =
+    let
+        update tag =
+            case Dict.get tag.id store.singles of
+                Just { single } ->
+                    { tag | label = single.label }
+
+                Nothing ->
+                    tag
+
+        inRecord _ record =
+            { record
+                | scorecard = Scorecard.mapSingles update record.scorecard
+                , currentEnd = List.map (\placed -> { placed | single = Maybe.map update placed.single }) record.currentEnd
+            }
+    in
+    { store | rounds = Dict.map inRecord store.rounds }
+
+
+type alias ShotResult =
+    { id : String
+    , face : Face
+    , score : Score
+    }
+
+
+{-| Every shot in the saved ends with one of these numbered arrows.
+-}
+results : List String -> Store -> List ShotResult
+results ids store =
+    let
+        ofEnd end =
+            List.filterMap
+                (\entry ->
+                    case entry.single of
+                        Just { id } ->
+                            if List.member id ids then
+                                Just (ShotResult id end.rules.face entry.score)
+
+                            else
+                                Nothing
+
+                        Nothing ->
+                            Nothing
+                )
+                end.entries
+    in
+    Dict.values store.rounds
+        |> List.concatMap (.scorecard >> Dict.values)
+        |> List.concatMap ofEnd
 
 
 customPart : Posix -> Part -> PartType -> CustomPart
@@ -253,6 +376,7 @@ new now rules arrow kind =
                 nextRules kind 1 { rules | distance = Nothing, size = Nothing }
     , currentEnd = []
     , arrow = arrow
+    , tracksSingles = True
     }
 
 
@@ -319,12 +443,15 @@ arrowsUsed record =
 {-| As if the whole round was shot with this type. The saved ends are scored
 again.
 -}
-useForAll : ArrowType -> Record -> Record
-useForAll arrow record =
+useForAll : List Tag -> ArrowType -> Record -> Record
+useForAll tags arrow record =
     { record
         | arrow = arrow
-        , scorecard = Scorecard.useForAll arrow record.scorecard
-        , currentEnd = List.map (\placed -> { placed | arrow = arrow }) record.currentEnd
+        , scorecard = Scorecard.useForAll tags arrow record.scorecard
+        , currentEnd =
+            List.map2 (\placed single -> { placed | arrow = arrow, single = single })
+                record.currentEnd
+                (SingleArrow.assign tags (List.map .single record.currentEnd))
     }
 
 
@@ -426,6 +553,7 @@ type alias Merged =
     , formats : Counts
     , arrows : Counts
     , parts : Counts
+    , singles : Counts
     }
 
 
@@ -455,6 +583,9 @@ merge incoming existing =
         ( parts, partCounts ) =
             mergeById incoming.parts existing.parts
 
+        ( singles, singleCounts ) =
+            mergeById incoming.singles existing.singles
+
         chosenArrow =
             if existing.defaultArrow == Nothing then
                 incoming.defaultArrow
@@ -463,7 +594,7 @@ merge incoming existing =
                 existing.defaultArrow
     in
     -- Both may have used a different version of the same type.
-    Merged (updateCopies identity (Store rounds formats arrows chosenArrow parts)) roundCounts formatCounts arrowCounts partCounts
+    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles))) roundCounts formatCounts arrowCounts partCounts singleCounts
 
 
 mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
@@ -496,11 +627,12 @@ mergeById incoming existing =
 4.  Types of arrows and their parts.
 5.  More than one type of arrows in a round.
 6.  Sizes of targets.
+7.  Numbered arrows.
 
 -}
 formatVersion : Int
 formatVersion =
-    6
+    7
 
 
 appName : String
@@ -519,6 +651,7 @@ encode store =
             , ( "arrows", Encode.list encodeCustomArrow (Dict.values store.arrows) )
             , ( "defaultArrow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultArrow) )
             , ( "arrowParts", Encode.list encodeCustomPart (Dict.values store.parts) )
+            , ( "singleArrows", Encode.list encodeCustomSingle (Dict.values store.singles) )
             ]
 
 
@@ -550,6 +683,7 @@ encodeRecord record =
                     encodeFormat format
           )
         , ( "arrow", ArrowType.encode record.arrow )
+        , ( "tracksSingles", Encode.bool record.tracksSingles )
         , ( "otherArrows", Encode.list ArrowType.encode others )
         , ( "ends", Scorecard.encode encodeArrow record.scorecard )
         , ( "currentEnd"
@@ -577,6 +711,17 @@ encodeCustomArrow { id, updated, arrow } =
         , ( "updated", encodeTime updated )
         , ( "arrow", ArrowType.encode arrow )
         ]
+
+
+encodeCustomSingle : CustomSingle -> Encode.Value
+encodeCustomSingle { id, updated, set, single } =
+    Encode.object
+        ([ ( "id", Encode.string id )
+         , ( "updated", encodeTime updated )
+         , ( "arrow", Encode.string set )
+         ]
+            ++ SingleArrow.encode single
+        )
 
 
 encodeCustomPart : CustomPart -> Encode.Value
@@ -644,12 +789,13 @@ decode json =
 
 storeDecoder : Decoder Format -> Decoder Store
 storeDecoder decodeFormat =
-    Decode.map5 Store
+    Decode.map6 Store
         (Decode.field "rounds" (byId (recordDecoder decodeFormat)))
         (Decode.field "formats" (byId (customFormatDecoder decodeFormat)))
         (Decoding.optional "arrows" (byId customArrowDecoder) Dict.empty)
         (Decoding.optional "defaultArrow" (Decode.nullable Decode.string) Nothing)
         (Decoding.optional "arrowParts" (byId customPartDecoder) Dict.empty)
+        (Decoding.optional "singleArrows" (byId customSingleDecoder) Dict.empty)
 
 
 versionDecoder : Decoder Int
@@ -706,7 +852,7 @@ recordWithArrowsDecoder decodeFormat arrow others =
         (Decode.field "ends" (Scorecard.decoder arrowDecoder))
         (Decode.field "currentEnd" Scorecard.rulesDecoder)
         (Decode.at [ "currentEnd", "positions" ] (Scorecard.placedDecoder arrowDecoder))
-        |> Decode.map (\withArrow -> withArrow arrow)
+        |> Decode.map2 (\tracks withArrow -> withArrow arrow tracks) (Decoding.optional "tracksSingles" Decode.bool True)
 
 
 customArrowDecoder : Decoder CustomArrow
@@ -715,6 +861,15 @@ customArrowDecoder =
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
         (Decode.field "arrow" ArrowType.decoder)
+
+
+customSingleDecoder : Decoder CustomSingle
+customSingleDecoder =
+    Decode.map4 CustomSingle
+        (Decode.field "id" idDecoder)
+        (Decode.field "updated" timeDecoder)
+        (Decode.field "arrow" idDecoder)
+        SingleArrow.decoder
 
 
 customPartDecoder : Decoder CustomPart
@@ -821,7 +976,7 @@ version1Decoder =
                     (Decode.field "ends" (plainEndsDecoder rules))
                     (Decode.succeed rules)
                     (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
-                    |> Decode.map (\withArrow -> withArrow ArrowType.standard)
+                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True)
             )
 
 
@@ -849,6 +1004,7 @@ fromLegacy now json =
             , rules = rules
             , currentEnd = currentEnd
             , arrow = ArrowType.standard
+            , tracksSingles = True
             }
 
         withRules rules =

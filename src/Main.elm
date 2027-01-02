@@ -20,9 +20,11 @@ import Element.Region as Region
 import Format exposing (Format)
 import FormatForm
 import Html exposing (Html)
+import NumberedPage
 import Ports
-import Rounds exposing (CustomArrow, CustomFormat, Kind(..), Record, Store)
+import Rounds exposing (CustomArrow, CustomFormat, CustomSingle, Kind(..), Record, Store)
 import Scorecard exposing (End)
+import SingleArrow exposing (SingleArrow, Tag)
 import SizeField
 import Target exposing (Face, Rules)
 import Task
@@ -126,6 +128,14 @@ type Msg
     | ChoseArrow ArrowType
     | PickedArrow ArrowType
     | SelectedArrow Int
+    | PickedSingle (Maybe Tag)
+    | ChoseTracking Bool
+    | ChangedNumbered NumberedPage.Model
+    | AddedSingles Int
+    | CreatedSingles Int Posix
+    | SavedSingle (Maybe String) SingleArrow
+    | CreatedSingle (Maybe String) SingleArrow Posix
+    | DeletedSingle String
     | UsedArrowForAll
     | EditedArrow (Maybe ArrowDraft)
     | EditedPart (Maybe PartDraft)
@@ -173,6 +183,7 @@ type Page
     | NewRound
     | BuildPage Draft
     | ArrowsPage ArrowForms
+    | NumberedPage NumberedPage.Model
     | RoundPage OpenRound
 
 
@@ -271,15 +282,38 @@ type Question
     | DeletePart
 
 
-openRound : Record -> OpenRound
-openRound record =
+openRound : Store -> Record -> OpenRound
+openRound store record =
     { id = record.id
     , rules = record.rules
-    , currentEnd = CurrentEnd.fromPlaced record.rules record.arrow (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
+    , currentEnd = CurrentEnd.fromPlaced record.rules (quivers store record) record.arrow (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
     , editing = Nothing
     , setup = Nothing
     , viewing = Nothing
     }
+
+
+{-| The numbered arrows of each type that could be used.
+-}
+quivers : Store -> Record -> List CurrentEnd.Quiver
+quivers store record =
+    if record.tracksSingles then
+        numberedTypes store record
+
+    else
+        []
+
+
+numberedTypes : Store -> Record -> List CurrentEnd.Quiver
+numberedTypes store record =
+    let
+        inRound =
+            shownArrows False record
+    in
+    inRound
+        ++ List.filter (\arrow -> not (List.member arrow inRound)) (Rounds.arrowChoices store)
+        |> List.map (\arrow -> CurrentEnd.Quiver arrow (Rounds.singlesFor store arrow))
+        |> List.filter (.singles >> List.isEmpty >> not)
 
 
 {-| The number of the end being shot.
@@ -333,6 +367,11 @@ arrowsUrl =
     "#arrows"
 
 
+numberedUrl : String -> String
+numberedUrl id =
+    arrowsUrl ++ "/" ++ id
+
+
 buildUrl : String
 buildUrl =
     "#build"
@@ -355,6 +394,11 @@ openPage url model =
             else if url == arrowsUrl then
                 ArrowsPage noArrowForms
 
+            else if String.startsWith (numberedUrl "") url then
+                Dict.get (String.dropLeft (String.length (numberedUrl "")) url) model.store.arrows
+                    |> Maybe.map (.id >> NumberedPage.init >> NumberedPage)
+                    |> Maybe.withDefault (ArrowsPage noArrowForms)
+
             else if url == buildUrl then
                 BuildPage { id = Nothing, form = FormatForm.blank }
 
@@ -365,7 +409,7 @@ openPage url model =
 
             else if String.startsWith roundPrefix url then
                 Dict.get (String.dropLeft (String.length roundPrefix) url) model.store.rounds
-                    |> Maybe.map (openRound >> RoundPage)
+                    |> Maybe.map (openRound model.store >> RoundPage)
                     |> Maybe.withDefault Home
 
             else
@@ -405,7 +449,7 @@ update msg model =
                     in
                     ( case model.page of
                         RoundPage { id } ->
-                            if Dict.get id store.rounds == Dict.get id model.store.rounds then
+                            if Dict.get id store.rounds == Dict.get id model.store.rounds && store.singles == model.store.singles then
                                 changed
 
                             else
@@ -435,7 +479,7 @@ update msg model =
                     ( saved, cmd ) =
                         saveRecord record { model | now = now }
                 in
-                ( { saved | page = RoundPage (openRound record) }
+                ( { saved | page = RoundPage (openRound model.store record) }
                 , Cmd.batch [ cmd, Ports.replacePage (roundUrl record.id) ]
                 )
 
@@ -601,11 +645,90 @@ update msg model =
                 \open _ ->
                     ( { model | page = RoundPage { open | currentEnd = CurrentEnd.selectArrow index open.currentEnd } }, Cmd.none )
 
+        PickedSingle single ->
+            withRound model <|
+                \open record ->
+                    if record.finished then
+                        ( model, Cmd.none )
+
+                    else
+                        saveCurrentEnd { open | currentEnd = CurrentEnd.chooseSingle single open.currentEnd } record model
+
+        ChoseTracking tracks ->
+            withRound model <|
+                \open record ->
+                    let
+                        changed =
+                            { record | tracksSingles = tracks }
+                    in
+                    saveRecord changed
+                        { model | page = RoundPage { open | currentEnd = CurrentEnd.withQuivers (quivers model.store changed) open.currentEnd } }
+
+        ChangedNumbered page ->
+            case model.page of
+                NumberedPage _ ->
+                    ( { model | page = NumberedPage page }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        AddedSingles count ->
+            ( model, Task.perform (CreatedSingles count) Time.now )
+
+        CreatedSingles count now ->
+            case model.page of
+                NumberedPage { set } ->
+                    if List.isEmpty (Rounds.singlesOf set model.store) then
+                        saveStore (Rounds.addSingles now set count model.store) model
+
+                    else
+                        ( model, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SavedSingle id single ->
+            ( model, Task.perform (CreatedSingle id single) Time.now )
+
+        CreatedSingle maybeId single now ->
+            case model.page of
+                NumberedPage page ->
+                    if page.draft == Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        let
+                            id =
+                                Maybe.withDefault (page.set ++ "-" ++ String.fromInt (Time.posixToMillis now)) maybeId
+                        in
+                        saveStore (Rounds.saveSingle (CustomSingle id now page.set single) model.store)
+                            { model | page = NumberedPage { page | draft = Nothing } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedSingle id ->
+            case model.page of
+                NumberedPage page ->
+                    saveStore (Rounds.removeSingle id model.store)
+                        { model | page = NumberedPage { page | draft = Nothing, deleting = False } }
+
+                _ ->
+                    ( model, Cmd.none )
+
         UsedArrowForAll ->
             withRound model <|
                 \open record ->
+                    let
+                        tags =
+                            if record.tracksSingles then
+                                Rounds.singlesFor model.store open.currentEnd.next
+
+                            else
+                                []
+                    in
                     if Rounds.arrowsCanMix record && not record.finished && open.editing == Nothing then
-                        saveRecord (Rounds.useForAll open.currentEnd.next record)
+                        saveRecord (Rounds.useForAll tags open.currentEnd.next record)
                             { model | page = RoundPage { open | currentEnd = CurrentEnd.useForAll open.rules open.currentEnd.next open.currentEnd } }
 
                     else
@@ -656,6 +779,7 @@ update msg model =
             saveStore
                 { store
                     | arrows = Dict.remove id store.arrows
+                    , singles = Dict.filter (\_ item -> item.set /= id) store.singles
                     , defaultArrow =
                         if store.defaultArrow == Just id then
                             Nothing
@@ -743,7 +867,7 @@ update msg model =
                                         , currentEnd = []
                                     }
                             in
-                            saveRecord added { model | page = RoundPage (openRound added), confirming = Nothing }
+                            saveRecord added { model | page = RoundPage (openRound model.store added), confirming = Nothing }
 
                         ( Nothing, _ ) ->
                             ( model, Cmd.none )
@@ -759,7 +883,7 @@ update msg model =
                                     RoundPage
                                         { open
                                             | rules = rules
-                                            , currentEnd = CurrentEnd.fromPlaced rules record.arrow (Rounds.arrowLimit record.kind endNumber) placed
+                                            , currentEnd = CurrentEnd.fromPlaced rules (quivers model.store record) record.arrow (Rounds.arrowLimit record.kind endNumber) placed
                                             , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules }
                                             , setup = Nothing
                                         }
@@ -799,7 +923,7 @@ update msg model =
                         reopened =
                             { record | finished = False }
                     in
-                    saveRecord reopened { model | page = RoundPage (openRound reopened), confirming = Nothing }
+                    saveRecord reopened { model | page = RoundPage (openRound model.store reopened), confirming = Nothing }
                         |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, scrollToTop ])
 
         DeletedRound ->
@@ -951,7 +1075,7 @@ describeImport merged =
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
 
         parts =
-            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles
     in
     if List.isEmpty parts then
         "There is nothing in that file."
@@ -1070,6 +1194,9 @@ view model =
 
                     ( ArrowsPage forms, _ ) ->
                         arrowsPage model forms
+
+                    ( NumberedPage page, _ ) ->
+                        numberedPage model page
 
                     _ ->
                         homePage model
@@ -1265,6 +1392,22 @@ arrowsPage model forms =
                 [ column [ width (Element.minimum 170 fill), spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text arrow.name ]
                     , Ui.muted (ArrowType.describe arrow)
+                    , case id of
+                        Just set ->
+                            link [ paddingXY 0 8, Font.size 14, Font.color Ui.colors.accent, Region.description ("Numbers of " ++ arrow.name) ]
+                                { url = numberedUrl set
+                                , label =
+                                    text <|
+                                        case List.length (Rounds.singlesOf set model.store) of
+                                            0 ->
+                                                "Number these arrows"
+
+                                            count ->
+                                                plural count "numbered arrow"
+                                }
+
+                        Nothing ->
+                            none
                     ]
                 , row [ alignRight, spacing 8 ]
                     [ if id == Nothing then
@@ -1301,6 +1444,31 @@ arrowsPage model forms =
             ( Nothing, Nothing ) ->
                 column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", lengthUnit = ArrowLength.Inches, shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows", partsCard model.store ]
         ]
+
+
+numberedPage : Model -> NumberedPage.Model -> Element Msg
+numberedPage model page =
+    narrowPage <|
+        case Dict.get page.set model.store.arrows of
+            Just custom ->
+                [ backLink arrowsUrl "Your arrows"
+                , title custom.arrow.name
+                , saveWarning model
+                ]
+                    ++ NumberedPage.view
+                        { changed = ChangedNumbered
+                        , addedMany = AddedSingles
+                        , saved = SavedSingle
+                        , deleted = DeletedSingle
+                        }
+                        model.store
+                        custom
+                        page
+
+            Nothing ->
+                [ backLink arrowsUrl "Your arrows"
+                , Ui.muted "These arrows were deleted."
+                ]
 
 
 arrowForm : Model -> ArrowDraft -> Element Msg
@@ -1360,7 +1528,17 @@ arrowForm model draft =
                 Ui.muted problem
         , case ( draft.id, model.confirming ) of
             ( Just id, Just DeleteArrow ) ->
-                questionCard "Delete these arrows? Rounds you shot with them stay as they are." (DeletedArrow id) "Delete"
+                questionCard
+                    ("Delete these arrows? Rounds you shot with them stay as they are."
+                        ++ (if List.isEmpty (Rounds.singlesOf id model.store) then
+                                ""
+
+                            else
+                                " Their numbers and notes are deleted too."
+                           )
+                    )
+                    (DeletedArrow id)
+                    "Delete"
 
             ( Just _, _ ) ->
                 wrappedRow [ spacing 8 ]
@@ -1900,6 +2078,14 @@ setupCard store open record typed =
 
           else
             none
+        , if open.editing == Nothing && not (List.isEmpty (numberedTypes store record)) then
+            Ui.option "Arrow numbers"
+                [ Ui.choice record.tracksSingles (ChoseTracking True) "Keep track"
+                , Ui.choice (not record.tracksSingles) (ChoseTracking False) "Not in this round"
+                ]
+
+          else
+            none
         ]
 
 
@@ -1931,7 +2117,7 @@ shotArrows spot record =
     Dict.values record.scorecard
         |> List.filter (\end -> spotOf end.rules == spot)
         |> List.concatMap .entries
-        |> List.filterMap (\{ pos, arrow } -> Maybe.map (\place -> Arrow.arrow [] False (Target.place spot place arrow)) pos)
+        |> List.filterMap (\{ pos, arrow, single } -> Maybe.map (\place -> Arrow.arrow [] { selected = False, magnified = False, label = Maybe.map .label single } (Target.place spot place arrow)) pos)
 
 
 {-| The types of arrows in the round, with the one for the next arrows unless
@@ -2010,7 +2196,15 @@ currentEndCard store open record =
             case CurrentEnd.selectedArrow open.currentEnd of
                 Just ( number, used ) ->
                     if canPick then
-                        arrowPicker ("Arrow " ++ String.fromInt number) used allArrows
+                        arrowPicker
+                            (if CurrentEnd.singleChoices open.currentEnd == Nothing then
+                                "Arrow " ++ String.fromInt number
+
+                             else
+                                "Type of arrow"
+                            )
+                            used
+                            allArrows
 
                     else
                         none
@@ -2026,8 +2220,44 @@ currentEndCard store open record =
             Ui.option label
                 (List.map (\arrow -> Ui.choice (arrow == used) (PickedArrow arrow) (ArrowType.toString arrow)) choices)
 
+        singles =
+            CurrentEnd.singles open.currentEnd
+
+        -- With the number of the arrow, lighter as long as it is assumed.
+        numberedChip index ( score, single ) =
+            if List.all ((==) Nothing) singles then
+                chip index score
+
+            else
+                column [ spacing 2, alignTop ]
+                    [ el [ centerX ] (chip index score)
+                    , el
+                        [ centerX
+                        , Font.size 14
+                        , Font.semiBold
+                        , Font.color <|
+                            if score == Nothing then
+                                Ui.colors.muted
+
+                            else
+                                Ui.colors.ink
+                        ]
+                        (text (Maybe.withDefault "–" (Maybe.map .label single)))
+                    ]
+
+        pickSingle =
+            case CurrentEnd.singleChoices open.currentEnd of
+                Just ( used, choices ) ->
+                    Ui.option "Which arrow was it?"
+                        (List.map (\tag -> Ui.choice (Maybe.map .id used == Just tag.id) (PickedSingle (Just tag)) tag.label) choices
+                            ++ [ Ui.choice (used == Nothing) (PickedSingle Nothing) "Unknown" ]
+                        )
+
+                Nothing ->
+                    none
+
         chip index score =
-            if canPick && score /= Nothing then
+            if (canPick || not (List.isEmpty open.currentEnd.quivers)) && score /= Nothing then
                 Ui.chipButton
                     { selected = Maybe.map Tuple.first (CurrentEnd.selectedArrow open.currentEnd) == Just (index + 1)
                     , description = "Arrow " ++ String.fromInt (index + 1) ++ ": " ++ Maybe.withDefault "" (Maybe.map .label score)
@@ -2089,7 +2319,8 @@ currentEndCard store open record =
             , el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ] <|
                 text (String.fromInt (List.sum (List.map (Maybe.map .value >> Maybe.withDefault 0) scores)))
             ]
-        , wrappedRow [ width fill, spacing 6 ] (List.indexedMap chip scores)
+        , wrappedRow [ width fill, spacing 6 ] (List.indexedMap numberedChip (List.map2 Tuple.pair scores singles))
+        , pickSingle
         , pickArrow
         , if open.editing == Nothing then
             controls "Save end"
@@ -2207,7 +2438,20 @@ endRow screen open mixed canEdit endNumber end running =
                 , scores =
                     column [ width fill, spacing 4 ]
                         [ wrappedRow [ width fill, spacing 3 ]
-                            (List.map (.score >> Just >> Ui.scoreChip chipSize end.rules.face) end.entries)
+                            (List.map
+                                (\entry ->
+                                    case entry.single of
+                                        Just { label } ->
+                                            column [ spacing 1, alignTop ]
+                                                [ Ui.scoreChip chipSize end.rules.face (Just entry.score)
+                                                , el [ centerX, Font.size 12, Font.color Ui.colors.muted ] (text label)
+                                                ]
+
+                                        Nothing ->
+                                            el [ alignTop ] (Ui.scoreChip chipSize end.rules.face (Just entry.score))
+                                )
+                                end.entries
+                            )
                         , if mixed.spots then
                             Ui.muted (Target.describe end.rules)
 

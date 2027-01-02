@@ -1,4 +1,4 @@
-module CurrentEnd exposing (Model, Msg, chooseArrow, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, subscriptions, update, useForAll)
+module CurrentEnd exposing (Model, Msg, Quiver, chooseArrow, chooseSingle, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, singleChoices, singles, subscriptions, update, useForAll, withQuivers)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
@@ -11,6 +11,7 @@ import Browser.Events
 import Dict exposing (Dict)
 import Json.Decode as Decode
 import Process
+import SingleArrow exposing (Tag)
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
 import Svg.Events
@@ -27,6 +28,7 @@ import Types exposing (ArrowSpec, FloatPosition, Score)
 -}
 type alias Model =
     { next : ArrowType
+    , quivers : List Quiver
     , shots : Dict Int Shot
     , limit : Maybe Int
     , selected : Maybe Int
@@ -41,6 +43,15 @@ type alias Shot =
     { arrow : ArrowSpec
     , score : Score
     , arrowType : ArrowType
+    , single : Maybe Tag
+    }
+
+
+{-| The numbered arrows of a type, in the order they are shot.
+-}
+type alias Quiver =
+    { arrow : ArrowType
+    , singles : List Tag
     }
 
 
@@ -86,9 +97,10 @@ type alias Drag =
     }
 
 
-init : ArrowType -> Maybe Int -> Model
-init next limit =
+init : List Quiver -> ArrowType -> Maybe Int -> Model
+init quivers next limit =
     { next = next
+    , quivers = quivers
     , shots = Dict.empty
     , limit = limit
     , selected = Just 1
@@ -122,21 +134,21 @@ finished model =
 -}
 placed : Model -> List Placed
 placed model =
-    List.map (\shot -> Placed shot.arrow.pos shot.arrowType) (Dict.values model.shots)
+    List.map (\shot -> Placed shot.arrow.pos shot.arrowType shot.single) (Dict.values model.shots)
 
 
 {-| An end with arrows already placed, ready for the next one if there is room.
 -}
-fromPlaced : Rules -> ArrowType -> Maybe Int -> List Placed -> Model
-fromPlaced rules next limit arrows =
+fromPlaced : Rules -> List Quiver -> ArrowType -> Maybe Int -> List Placed -> Model
+fromPlaced rules quivers next limit arrows =
     let
         shots =
             List.take (Maybe.withDefault (List.length arrows) limit) arrows
-                |> List.indexedMap (\index { pos, arrow } -> ( index + 1, toShot rules arrow pos ))
+                |> List.indexedMap (\index { pos, arrow, single } -> ( index + 1, toShot rules arrow single pos ))
                 |> Dict.fromList
 
         model =
-            init next limit
+            init quivers next limit
     in
     selectNext { model | shots = shots }
 
@@ -150,7 +162,7 @@ selectNext model =
 -}
 rescore : Rules -> Model -> Model
 rescore rules model =
-    fromPlaced rules model.next model.limit (placed model)
+    fromPlaced rules model.quivers model.next model.limit (placed model)
 
 
 {-| The placed arrow that is selected, with its number.
@@ -178,9 +190,23 @@ ones still to be placed.
 chooseArrow : Rules -> ArrowType -> Model -> Model
 chooseArrow rules arrow model =
     case selectedArrow model of
-        Just ( index, _ ) ->
-            selectNext
-                { model | shots = Dict.update index (Maybe.map (\shot -> toShot rules arrow shot.arrow.pos)) model.shots }
+        Just ( index, previous ) ->
+            let
+                others =
+                    { model | shots = Dict.remove index model.shots }
+
+                change shot =
+                    toShot rules
+                        arrow
+                        (if arrow == previous then
+                            shot.single
+
+                         else
+                            List.head (upcoming others arrow)
+                        )
+                        shot.arrow.pos
+            in
+            selectNext { model | shots = Dict.update index (Maybe.map change) model.shots }
 
         Nothing ->
             { model | next = arrow }
@@ -188,7 +214,101 @@ chooseArrow rules arrow model =
 
 useForAll : Rules -> ArrowType -> Model -> Model
 useForAll rules arrow model =
-    fromPlaced rules arrow model.limit (List.map (\{ pos } -> Placed pos arrow) (placed model))
+    let
+        before =
+            placed model
+    in
+    SingleArrow.assign (quiverOf model arrow) (List.map .single before)
+        |> List.map2 (\{ pos } single -> Placed pos arrow single) before
+        |> fromPlaced rules model.quivers arrow model.limit
+
+
+withQuivers : List Quiver -> Model -> Model
+withQuivers quivers model =
+    { model | quivers = quivers }
+
+
+quiverOf : Model -> ArrowType -> List Tag
+quiverOf model arrow =
+    List.filter (\quiver -> quiver.arrow == arrow) model.quivers
+        |> List.concatMap .singles
+
+
+{-| The numbered arrows of this type that are not placed yet.
+-}
+upcoming : Model -> ArrowType -> List Tag
+upcoming model arrow =
+    SingleArrow.unused (quiverOf model arrow) (List.map .single (Dict.values model.shots))
+
+
+{-| The numbered arrow for every place in the end. Those that are not placed yet
+are what they are assumed to be.
+-}
+singles : Model -> List (Maybe Tag)
+singles model =
+    List.range 1 (Maybe.withDefault (Dict.size model.shots + 1) model.limit)
+        |> List.foldl
+            (\index ( left, found ) ->
+                case Dict.get index model.shots of
+                    Just shot ->
+                        ( left, found ++ [ shot.single ] )
+
+                    Nothing ->
+                        ( List.drop 1 left, found ++ [ List.head left ] )
+            )
+            ( upcoming model model.next, [] )
+        |> Tuple.second
+
+
+{-| What the selected arrow could be, with what it is now.
+-}
+singleChoices : Model -> Maybe ( Maybe Tag, List Tag )
+singleChoices model =
+    model.selected
+        |> Maybe.andThen (\index -> Dict.get index model.shots)
+        |> Maybe.andThen
+            (\shot ->
+                case quiverOf model shot.arrowType of
+                    [] ->
+                        Nothing
+
+                    quiver ->
+                        -- It may have been put out of use since.
+                        case shot.single of
+                            Just single ->
+                                if List.any (\tag -> tag.id == single.id) quiver then
+                                    Just ( shot.single, quiver )
+
+                                else
+                                    Just ( shot.single, single :: quiver )
+
+                            Nothing ->
+                                Just ( Nothing, quiver )
+            )
+
+
+{-| Tell which one the selected arrow is. If another arrow of the end was that
+one, they swap.
+-}
+chooseSingle : Maybe Tag -> Model -> Model
+chooseSingle single model =
+    case model.selected |> Maybe.andThen (\index -> Maybe.map (Tuple.pair index) (Dict.get index model.shots)) of
+        Just ( selected, before ) ->
+            let
+                change index shot =
+                    if index == selected then
+                        { shot | single = single }
+
+                    else if single /= Nothing && Maybe.map .id shot.single == Maybe.map .id single then
+                        { shot | single = before.single }
+
+                    else
+                        shot
+            in
+            selectNext { model | shots = Dict.map change model.shots }
+
+        Nothing ->
+            model
 
 
 {-| Take away the selected arrow, or the last one if the selected one is still
@@ -659,26 +779,29 @@ placeShot rules pos target model =
             model
 
 
-{-| The position is in target units. An arrow that is moved keeps its type.
+{-| The position is in target units. An arrow that is moved stays the same.
 -}
 setShot : Rules -> Int -> FloatPosition -> Model -> Model
 setShot rules index pos model =
     let
-        arrowType =
-            Dict.get index model.shots
-                |> Maybe.map .arrowType
-                |> Maybe.withDefault model.next
+        shot =
+            case Dict.get index model.shots of
+                Just { arrowType, single } ->
+                    toShot rules arrowType single pos
+
+                Nothing ->
+                    toShot rules model.next (List.head (upcoming model model.next)) pos
     in
-    { model | shots = Dict.insert index (toShot rules arrowType pos) model.shots }
+    { model | shots = Dict.insert index shot model.shots }
 
 
-toShot : Rules -> ArrowType -> FloatPosition -> Shot
-toShot rules arrowType pos =
+toShot : Rules -> ArrowType -> Maybe Tag -> FloatPosition -> Shot
+toShot rules arrowType single pos =
     let
         { arrow, score } =
             Target.scoreArrow rules (Target.place rules pos arrowType)
     in
-    Shot arrow score arrowType
+    Shot arrow score arrowType single
 
 
 
@@ -740,7 +863,7 @@ overlay rules model =
         shots =
             case ( aimed, model.selected ) of
                 ( Just point, Just index ) ->
-                    Dict.update index (Maybe.map (\shot -> toShot rules shot.arrowType point)) model.shots
+                    Dict.update index (Maybe.map (\shot -> toShot rules shot.arrowType shot.single point)) model.shots
 
                 _ ->
                     model.shots
@@ -748,7 +871,7 @@ overlay rules model =
         newArrow =
             case ( aimed, firstEmpty model ) of
                 ( Just point, Just _ ) ->
-                    [ Target.place rules point model.next ]
+                    [ toShot rules model.next (List.head (upcoming model model.next)) point ]
 
                 _ ->
                     []
@@ -774,8 +897,8 @@ overlay rules model =
             :: List.map touchArea (Dict.values shots)
             ++ List.map (arrowView False) others
             ++ List.map (arrowView True) selected
-            ++ List.map (Arrow.arrow [ SvgAttr.pointerEvents "none" ] True) newArrow
-            ++ (Maybe.map (lensView rules (List.map .arrow (Dict.values shots) ++ newArrow)) model.lens
+            ++ List.map (drawShot [ SvgAttr.pointerEvents "none" ] { selected = True, magnified = False }) newArrow
+            ++ (Maybe.map (lensView rules (Dict.values shots ++ newArrow)) model.lens
                     |> Maybe.map List.singleton
                     |> Maybe.withDefault []
                )
@@ -793,7 +916,7 @@ secondTouch =
 {-| The target and arrows again, magnified in a circle clear of the finger. That
 is above it, sliding round to the side where there is no room above.
 -}
-lensView : Rules -> List ArrowSpec -> Lens -> Svg Msg
+lensView : Rules -> List Shot -> Lens -> Svg Msg
 lensView rules arrows { finger, point, top, pixel } =
     let
         box =
@@ -837,7 +960,7 @@ lensView rules arrows { finger, point, top, pixel } =
         , circle [ SvgAttr.fill "white" ]
         , Svg.g [ SvgAttr.clipPath "url(#LensEdge)" ]
             [ Svg.g [ SvgAttr.transform (translate x y ++ " scale(3) " ++ translate -point.x -point.y) ]
-                (Target.view rules.face :: List.map (Arrow.arrow [] False) arrows)
+                (Target.view rules.face :: List.map (drawShot [] { selected = False, magnified = True }) arrows)
             ]
         , circle
             [ SvgAttr.fill "none"
@@ -879,7 +1002,12 @@ touchArea { arrow } =
 
 arrowView : Bool -> ( Int, Shot ) -> Svg Msg
 arrowView selected ( index, shot ) =
-    Arrow.arrow [ onPress (PressedArrow index), onTouchStart ] selected shot.arrow
+    drawShot [ onPress (PressedArrow index), onTouchStart ] { selected = selected, magnified = False } shot
+
+
+drawShot : List (Svg.Attribute Msg) -> { selected : Bool, magnified : Bool } -> Shot -> Svg Msg
+drawShot attributes { selected, magnified } shot =
+    Arrow.arrow attributes { selected = selected, magnified = magnified, label = Maybe.map .label shot.single } shot.arrow
 
 
 {-| preventDefault stops the browser selecting page text during a drag.

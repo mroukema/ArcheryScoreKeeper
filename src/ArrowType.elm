@@ -9,6 +9,7 @@ import ArrowPart exposing (Part(..), PartType)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
+import SingleArrow exposing (Tag)
 import Types exposing (FloatPosition)
 
 
@@ -25,11 +26,12 @@ type alias ArrowType =
     }
 
 
-{-| An arrow on the target.
+{-| An arrow on the target, and which one it was if the shooter numbers them.
 -}
 type alias Placed =
     { pos : FloatPosition
     , arrow : ArrowType
+    , single : Maybe Tag
     }
 
 
