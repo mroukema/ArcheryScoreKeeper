@@ -15,6 +15,7 @@ require("./lib")(
     fixture,
     temp,
     address,
+    withoutEmpty,
   }) => {
     const textOf = async (p) => (await rawText(p)).replace(/\n+/g, "\n");
     const url = (p, u) =>
@@ -100,7 +101,7 @@ require("./lib")(
       S = () => s.bows.find((b) => b.name == "Spare"),
       P = (x) => s.presets.find((q) => q.name == x);
     check(
-      s.version == 12 &&
+      s.version == 13 &&
         s.presets.length == 2 &&
         s.presets.every(
           (x) =>
@@ -109,7 +110,7 @@ require("./lib")(
         ) &&
         H().presets.length == 2 &&
         S().presets.join() == P("Full").id &&
-        JSON.stringify(s.rounds) == JSON.stringify(old.rounds) &&
+        JSON.stringify(withoutEmpty(s.rounds)) == JSON.stringify(old.rounds) &&
         JSON.stringify(H().accessories) ==
           JSON.stringify(old.bows[0].accessories),
       "moved",

@@ -301,7 +301,7 @@ require("./lib")(
     const m = await stored(q3);
     check(
       v.version == 5 &&
-        m.version == 12 &&
+        m.version == 13 &&
         m.rounds.length == v.rounds.length &&
         m.rounds.every(
           (x, i) =>

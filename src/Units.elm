@@ -5,7 +5,7 @@ too, as archers use both.
 -}
 
 import Arrow.Length as ArrowLength
-import Arrow.Single as SingleArrow
+import Arrow.Weight as Weight
 import Bow
 import Distance
 import Json.Decode as Decode exposing (Decoder)
@@ -56,13 +56,13 @@ length units =
         ArrowLength.Inches
 
 
-weight : Units -> SingleArrow.WeightUnit
+weight : Units -> Weight.Unit
 weight units =
     if units == Metric then
-        SingleArrow.Grams
+        Weight.Grams
 
     else
-        SingleArrow.Grains
+        Weight.Grains
 
 
 bowLength : Units -> Bow.Unit
@@ -90,7 +90,7 @@ describe units =
         ++ " for distances, "
         ++ ArrowLength.unitName (length units)
         ++ " for lengths of arrows and bows, "
-        ++ SingleArrow.unitName (weight units)
+        ++ Weight.unitName (weight units)
         ++ " for arrow weights and "
         ++ Bow.unitName (drawWeight units)
         ++ " for draw weights. You can always use the other unit."

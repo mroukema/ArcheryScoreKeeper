@@ -83,7 +83,7 @@ require("./lib")(
     await press(p, "Number them 1 to 4");
     let s = await stored(p);
     check(
-      s.version == 12 &&
+      s.version == 13 &&
         s.singleArrows.length == 4 &&
         new Set(s.singleArrows.map((x) => x.id)).size == 4,
       "numbered",
@@ -97,9 +97,9 @@ require("./lib")(
     await p.getByLabel("Number", { exact: true }).fill("1234");
     check(/up to 3/.test(await textOf(p)), "long");
     await p.getByLabel("Number", { exact: true }).fill("2");
-    await p.getByLabel("Weight", { exact: true }).fill("9");
+    await p.getByLabel("Measured weight", { exact: true }).fill("9");
     check(/from 50 to 2000 gr/.test(await textOf(p)), "weight");
-    await p.getByLabel("Weight", { exact: true }).fill("412,5");
+    await p.getByLabel("Measured weight", { exact: true }).fill("412,5");
     check(!/Description/.test(await textOf(p)), "no description");
     await p.getByLabel("Notes and history").fill("Refletched\nin May");
     await screenshot(p, "n1");
@@ -294,7 +294,7 @@ require("./lib")(
     const m = await stored(q3);
     check(
       v.version == 6 &&
-        m.version == 12 &&
+        m.version == 13 &&
         JSON.stringify(m.rounds.map((r) => r.ends)) ==
           JSON.stringify(v.rounds.map((r) => r.ends)),
       "version 6",
@@ -322,7 +322,7 @@ require("./lib")(
       let z = await stored(e);
       check(
         v8.version == 8 &&
-          z.version == 12 &&
+          z.version == 13 &&
           byId(z) == want &&
           z.singleArrows.every((x) => !("description" in x)),
         "description moved",

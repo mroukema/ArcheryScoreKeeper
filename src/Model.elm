@@ -7,6 +7,7 @@ import Arrow.Length as ArrowLength
 import Arrow.Part exposing (Part, PartType)
 import Arrow.Single exposing (SingleArrow, Tag)
 import Arrow.Type exposing (ArrowType)
+import Arrow.Weight as Weight
 import Bow exposing (Bow)
 import Bow.Accessory as Accessory exposing (Accessory)
 import Browser.Dom as Dom
@@ -147,8 +148,8 @@ type Page
     | RoundPage OpenRound
 
 
-{-| A type of arrow being added, or changed if it has an id. The diameter and
-length are as typed.
+{-| A type of arrow being added, or changed if it has an id. The
+measures are as typed.
 -}
 type alias ArrowDraft =
     { id : Maybe String
@@ -156,6 +157,11 @@ type alias ArrowDraft =
     , diameter : String
     , length : String
     , lengthUnit : ArrowLength.Unit
+    , spine : String
+    , weight : String
+    , weightUnit : Weight.Unit
+    , tipWeight : String
+    , tipWeightUnit : Weight.Unit
     , shaft : Maybe PartType
     , tip : Maybe PartType
     , fletching : Maybe PartType

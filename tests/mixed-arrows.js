@@ -14,6 +14,7 @@ require("./lib")(
     importFile,
     fixture,
     temp,
+    withoutEmpty,
   }) => {
     const arrows = [
       ["1", "Indoor", 9.3],
@@ -81,7 +82,7 @@ require("./lib")(
     let s = await stored(p),
       r = s.rounds[0];
     check(
-      s.version == 12 &&
+      s.version == 13 &&
         r.arrow.name == "Outdoor" &&
         r.otherArrows.length == 1 &&
         r.currentEnd.positions.map((x) => x.arrow).join() == ",0,",
@@ -190,12 +191,13 @@ require("./lib")(
     const n = await stored(q3);
     check(
       v.version == 4 &&
-        n.version == 12 &&
+        n.version == 13 &&
         n.rounds.length == v.rounds.length &&
         n.rounds.every(
           (x, i) =>
             JSON.stringify(x.ends) == JSON.stringify(v.rounds[i].ends) &&
-            JSON.stringify(x.arrow) == JSON.stringify(v.rounds[i].arrow) &&
+            JSON.stringify(withoutEmpty(x.arrow)) ==
+              JSON.stringify(v.rounds[i].arrow) &&
             !x.otherArrows.length,
         ),
       "version 4",

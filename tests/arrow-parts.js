@@ -58,7 +58,7 @@ require("./lib")(
     let s = await stored(p);
     check(
       JSON.stringify(s.arrows[0].arrow) ==
-        '{"name":"Longbow","diameter":8,"length":{"amount":28.5,"unit":"in"},"shaft":"wood","tip":"fieldPoint","fletching":"feather"}',
+        '{"name":"Longbow","diameter":8,"length":{"amount":28.5,"unit":"in"},"spine":"","weight":null,"tipWeight":null,"shaft":"wood","tip":"fieldPoint","fletching":"feather"}',
       "stored " + JSON.stringify(s.arrows[0].arrow),
     );
     check(
