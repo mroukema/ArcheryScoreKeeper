@@ -7,7 +7,6 @@ import ArrowLength
 import ArrowPart exposing (Part, PartType)
 import ArrowType exposing (ArrowType)
 import Bow exposing (Bow)
-import BowsPage
 import Browser
 import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
@@ -20,12 +19,13 @@ import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
+import EquipmentPage
 import Format exposing (Format)
 import FormatForm
 import Html exposing (Html)
 import NumberedPage
 import Ports
-import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomSingle, Kind(..), Record, Store, TypeOf(..))
+import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPreset, CustomSingle, Kind(..), Record, Store, TypeOf(..))
 import Scorecard exposing (End)
 import SingleArrow exposing (SingleArrow, Tag)
 import SizeField
@@ -159,7 +159,7 @@ type Msg
     | CreatedArrow ArrowType Posix
     | DeletedArrow String
     | ChoseDefaultArrow (Maybe String)
-    | ChangedBows BowsPage.Model
+    | ChangedEquipment EquipmentPage.Model
     | SavedBow (Maybe String) Bow
     | CreatedBow (Maybe String) Bow Posix
     | DeletedBow String
@@ -170,6 +170,9 @@ type Msg
     | SavedAccessory (Maybe String) Accessory
     | CreatedAccessory (Maybe String) Accessory Posix
     | DeletedAccessory String
+    | SavedPreset (Maybe String) Accessory.Preset (List String)
+    | CreatedPreset (Maybe String) Accessory.Preset (List String) Posix
+    | DeletedPreset String
     | ChoseBowForNext (Maybe String)
     | ChoseBow (Maybe String)
     | UsedBowForAll
@@ -216,7 +219,7 @@ type Page
     | BuildPage Draft
     | ArrowsPage ArrowForms
     | NumberedPage NumberedPage.Model
-    | BowsPage BowsPage.Model
+    | EquipmentPage EquipmentPage.Model
     | RoundPage OpenRound
 
 
@@ -408,6 +411,11 @@ bowsUrl =
     "#bows"
 
 
+accessoriesUrl : String
+accessoriesUrl =
+    "#accessories"
+
+
 numberedUrl : String -> String
 numberedUrl id =
     arrowsUrl ++ "/" ++ id
@@ -436,7 +444,10 @@ openPage url model =
                 ArrowsPage noArrowForms
 
             else if url == bowsUrl then
-                BowsPage BowsPage.init
+                EquipmentPage (EquipmentPage.init EquipmentPage.Bows)
+
+            else if url == accessoriesUrl then
+                EquipmentPage (EquipmentPage.init EquipmentPage.Accessories)
 
             else if String.startsWith (numberedUrl "") url then
                 Dict.get (String.dropLeft (String.length (numberedUrl "")) url) model.store.arrows
@@ -896,15 +907,15 @@ update msg model =
             in
             saveStore { store | defaultArrow = id } model
 
-        ChangedBows page ->
-            ( changeBows (always page) model, Cmd.none )
+        ChangedEquipment page ->
+            ( changeEquipment (always page) model, Cmd.none )
 
         SavedBow id bow ->
             ( model, Task.perform (CreatedBow id bow) Time.now )
 
         CreatedBow maybeId bow now ->
             case model.page of
-                BowsPage page ->
+                EquipmentPage page ->
                     if page.draft == Nothing then
                         ( model, Cmd.none )
 
@@ -913,13 +924,13 @@ update msg model =
                             id =
                                 Maybe.withDefault (String.fromInt (Time.posixToMillis now)) maybeId
                         in
-                        saveStore (Rounds.saveBow (CustomBow id now bow) model.store) { model | page = BowsPage BowsPage.init }
+                        saveStore (Rounds.saveBow (CustomBow id now bow) model.store) (closeForms model)
 
                 _ ->
                     ( model, Cmd.none )
 
         DeletedBow id ->
-            saveStore (Rounds.removeBow id model.store) { model | page = BowsPage BowsPage.init }
+            saveStore (Rounds.removeBow id model.store) (closeForms model)
 
         ChoseDefaultBow id ->
             let
@@ -946,17 +957,17 @@ update msg model =
                     { accessory | kind = Just partType }
             in
             saveStore (Rounds.saveType now what replaced partType model.store)
-                (changeBows (choose >> (\page -> { page | typeDraft = Nothing, deleting = False })) model)
+                (changeEquipment (choose >> (\page -> { page | typeDraft = Nothing, deleting = False })) model)
 
         DeletedType what partType ->
-            saveStore (Rounds.removeType what partType model.store) { model | page = BowsPage BowsPage.init }
+            saveStore (Rounds.removeType what partType model.store) (closeForms model)
 
         SavedAccessory id accessory ->
             ( model, Task.perform (CreatedAccessory id accessory) Time.now )
 
         CreatedAccessory maybeId accessory now ->
             case model.page of
-                BowsPage page ->
+                EquipmentPage page ->
                     if page.accessory == Nothing then
                         ( model, Cmd.none )
 
@@ -977,13 +988,45 @@ update msg model =
                                     { page | preset = Maybe.map attach page.preset }
                         in
                         saveStore (Rounds.saveAccessory (CustomAccessory id now accessory) model.store)
-                            { model | page = BowsPage { attached | accessory = Nothing, deleting = False } }
+                            { model | page = EquipmentPage { attached | accessory = Nothing, deleting = False } }
 
                 _ ->
                     ( model, Cmd.none )
 
         DeletedAccessory id ->
-            saveStore (Rounds.removeAccessory id model.store) { model | page = BowsPage BowsPage.init }
+            saveStore (Rounds.removeAccessory id model.store) (closeForms model)
+
+        SavedPreset id preset bows ->
+            ( model, Task.perform (CreatedPreset id preset bows) Time.now )
+
+        CreatedPreset maybeId preset bows now ->
+            case model.page of
+                EquipmentPage page ->
+                    if page.preset == Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        let
+                            id =
+                                Maybe.withDefault (String.fromInt (Time.posixToMillis now)) maybeId
+
+                            -- The bow being edited may not be saved yet.
+                            use draft =
+                                { draft | accessories = preset.accessories, presets = List.filter ((/=) id) draft.presets ++ [ id ] }
+                        in
+                        saveStore (Rounds.savePreset (CustomPreset id now preset) bows model.store)
+                            { model | page = EquipmentPage { page | draft = Maybe.map use page.draft, preset = Nothing, deleting = False } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedPreset id ->
+            let
+                remove draft =
+                    { draft | presets = List.filter ((/=) id) draft.presets }
+            in
+            saveStore (Rounds.removePreset id model.store)
+                (changeEquipment (\page -> { page | draft = Maybe.map remove page.draft, preset = Nothing, deleting = False }) model)
 
         ChoseBowForNext id ->
             ( { model | bow = Just id }, Cmd.none )
@@ -1202,11 +1245,16 @@ openArrowDraft model =
             Nothing
 
 
-changeBows : (BowsPage.Model -> BowsPage.Model) -> Model -> Model
-changeBows change model =
+closeForms : Model -> Model
+closeForms =
+    changeEquipment (.section >> EquipmentPage.init)
+
+
+changeEquipment : (EquipmentPage.Model -> EquipmentPage.Model) -> Model -> Model
+changeEquipment change model =
     case model.page of
-        BowsPage page ->
-            { model | page = BowsPage (change page) }
+        EquipmentPage page ->
+            { model | page = EquipmentPage (change page) }
 
         _ ->
             model
@@ -1290,7 +1338,7 @@ describeImport merged =
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
 
         parts =
-            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles ++ describe "bow" merged.bows ++ describe "bow category" merged.categories ++ describe "accessory" merged.accessories ++ describe "accessory type" merged.accessoryTypes
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles ++ describe "bow" merged.bows ++ describe "bow category" merged.categories ++ describe "accessory" merged.accessories ++ describe "accessory type" merged.accessoryTypes ++ describe "preset" merged.presets
     in
     if List.isEmpty parts then
         "There is nothing in that file."
@@ -1414,8 +1462,8 @@ view model =
                     ( NumberedPage page, _ ) ->
                         numberedPage model page
 
-                    ( BowsPage page, _ ) ->
-                        bowsPage model page
+                    ( EquipmentPage page, _ ) ->
+                        equipmentPage model page
 
                     _ ->
                         homePage model
@@ -1510,6 +1558,28 @@ homePage model =
                                     plural (Dict.size model.store.bows) "bow"
                     ]
                 , bowsLink
+                ]
+            ]
+        , Ui.card []
+            [ row [ width fill, spacing 12 ]
+                [ column [ width fill, spacing 6 ]
+                    [ Ui.heading "Your accessories"
+                    , Ui.muted <|
+                        if Dict.isEmpty model.store.accessories then
+                            "Sights, stabilizers and more for your bows"
+
+                        else
+                            String.join ", " <|
+                                plural (Dict.size model.store.accessories) "accessory"
+                                    :: (if Dict.isEmpty model.store.presets then
+                                            []
+
+                                        else
+                                            [ plural (Dict.size model.store.presets) "preset" ]
+                                       )
+                    ]
+                , link [ alignRight, padding 12, Ui.font Ui.Accent, Region.description "Manage your accessories" ]
+                    { url = accessoriesUrl, label = text "Manage" }
                 ]
             ]
         , settingsCard model.theme model.store
@@ -1641,15 +1711,21 @@ bowsLink =
         { url = bowsUrl, label = text "Manage" }
 
 
-bowsPage : Model -> BowsPage.Model -> Element Msg
-bowsPage model page =
+equipmentPage : Model -> EquipmentPage.Model -> Element Msg
+equipmentPage model page =
     narrowPage
         ([ backLink "#" "Home"
-         , title "Your bows"
+         , title <|
+            case page.section of
+                EquipmentPage.Bows ->
+                    "Your bows"
+
+                EquipmentPage.Accessories ->
+                    "Your accessories"
          , saveWarning model
          ]
-            ++ BowsPage.view
-                { changed = ChangedBows
+            ++ EquipmentPage.view
+                { changed = ChangedEquipment
                 , saved = SavedBow
                 , deleted = DeletedBow
                 , choseDefault = ChoseDefaultBow
@@ -1658,6 +1734,8 @@ bowsPage model page =
                 , deletedType = DeletedType
                 , savedAccessory = SavedAccessory
                 , deletedAccessory = DeletedAccessory
+                , savedPreset = SavedPreset
+                , deletedPreset = DeletedPreset
                 }
                 model.store
                 page
