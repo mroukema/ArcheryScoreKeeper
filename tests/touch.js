@@ -11,6 +11,7 @@ require("./lib")(
     checkWidth,
     screenshot,
     address,
+    temp,
   }) => {
     const touch = async (p, x, y, hold, to) => {
       const c = await p.context().newCDPSession(p);
@@ -92,6 +93,6 @@ require("./lib")(
     await press(q, "Save end");
     await tapTarget(q, 5, 5);
     await checkWidth(q, "wide");
-    await q.screenshot({ path: __dirname + "/tw.png" });
+    await q.screenshot({ path: temp("tw.png") });
   },
 );
