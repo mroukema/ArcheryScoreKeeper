@@ -18,6 +18,7 @@ import SingleArrow exposing (SingleArrow, Tag)
 import Target exposing (Face, Rules)
 import Time exposing (Posix)
 import Types exposing (Score)
+import Units exposing (Units)
 
 
 
@@ -34,12 +35,13 @@ type alias Store =
     , parts : Dict String CustomPart
     , singles : Dict String CustomSingle
     , showLabels : Bool
+    , units : Units
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -595,7 +597,7 @@ merge incoming existing =
                 existing.defaultArrow
     in
     -- Both may have used a different version of the same type.
-    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles existing.showLabels))) roundCounts formatCounts arrowCounts partCounts singleCounts
+    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units))) roundCounts formatCounts arrowCounts partCounts singleCounts
 
 
 mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
@@ -629,7 +631,7 @@ mergeById incoming existing =
 5.  More than one type of arrows in a round.
 6.  Sizes of targets.
 7.  Numbered arrows.
-8.  Colors of numbered arrows, and whether their numbers are on the target.
+8.  Colors of numbered arrows, and settings.
 
 -}
 formatVersion : Int
@@ -655,6 +657,7 @@ encode store =
             , ( "arrowParts", Encode.list encodeCustomPart (Dict.values store.parts) )
             , ( "singleArrows", Encode.list encodeCustomSingle (Dict.values store.singles) )
             , ( "showArrowLabels", Encode.bool store.showLabels )
+            , ( "units", Units.encode store.units )
             ]
 
 
@@ -792,7 +795,7 @@ decode json =
 
 storeDecoder : Decoder Format -> Decoder Store
 storeDecoder decodeFormat =
-    Decode.map7 Store
+    Decode.map8 Store
         (Decode.field "rounds" (byId (recordDecoder decodeFormat)))
         (Decode.field "formats" (byId (customFormatDecoder decodeFormat)))
         (Decoding.optional "arrows" (byId customArrowDecoder) Dict.empty)
@@ -800,6 +803,7 @@ storeDecoder decodeFormat =
         (Decoding.optional "arrowParts" (byId customPartDecoder) Dict.empty)
         (Decoding.optional "singleArrows" (byId customSingleDecoder) Dict.empty)
         (Decoding.optional "showArrowLabels" Decode.bool True)
+        (Decoding.optional "units" Units.decoder Units.Mixed)
 
 
 versionDecoder : Decoder Int

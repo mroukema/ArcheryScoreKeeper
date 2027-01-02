@@ -6,6 +6,7 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 import ArrowPart exposing (PartType)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
+import Distance
 import DistanceField
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
@@ -61,12 +62,12 @@ type Msg
     | ChangedArrowRules TypedArrowRules
 
 
-blank : Model
-blank =
+blank : Distance.Unit -> Model
+blank usualUnit =
     { name = ""
     , parts =
         [ { rules = Target.defaultRules
-          , distance = DistanceField.fromDistance Nothing
+          , distance = DistanceField.fromDistance usualUnit Nothing
           , size = ""
           , ends = "10"
           , arrows = "3"
@@ -77,14 +78,14 @@ blank =
     }
 
 
-fromFormat : Format -> Model
-fromFormat format =
+fromFormat : Distance.Unit -> Format -> Model
+fromFormat usualUnit format =
     { name = format.name
     , parts =
         List.map
             (\stage ->
                 { rules = stage.rules
-                , distance = DistanceField.fromDistance stage.rules.distance
+                , distance = DistanceField.fromDistance usualUnit stage.rules.distance
                 , size = SizeField.fromSize stage.rules.size
                 , ends = String.fromInt stage.ends
                 , arrows = String.fromInt stage.arrows

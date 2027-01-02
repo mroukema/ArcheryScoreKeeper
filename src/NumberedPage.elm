@@ -11,9 +11,10 @@ import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Rounds exposing (CustomArrow, CustomSingle, ShotResult, Store)
-import SingleArrow exposing (SingleArrow, WeightUnit(..))
+import SingleArrow exposing (SingleArrow, WeightUnit)
 import Target exposing (Face)
 import Ui
+import Units exposing (Units)
 
 
 {-| `set` is the id of the type of arrows. `count` is how many to add at once,
@@ -47,12 +48,12 @@ init set =
     { set = set, draft = Nothing, count = "12", face = Nothing, deleting = False }
 
 
-toDraft : Maybe String -> SingleArrow -> Draft
-toDraft id single =
+toDraft : Units -> Maybe String -> SingleArrow -> Draft
+toDraft units id single =
     { id = id
     , label = single.label
     , weight = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) single.weight)
-    , unit = Maybe.withDefault Grains (Maybe.map .unit single.weight)
+    , unit = Maybe.withDefault (Units.weight units) (Maybe.map .unit single.weight)
     , description = single.description
     , notes = single.notes
     , inUse = single.inUse
@@ -107,7 +108,7 @@ view messages store { arrow } model =
 
       else
         Ui.card [ padding 0, spacing 0, Element.clip ]
-            (List.map (\item -> singleRow (edit (Just (toDraft (Just item.id) item.single))) item) singles)
+            (List.map (\item -> singleRow (edit (Just (toDraft store.units (Just item.id) item.single))) item) singles)
     , case model.draft of
         Just draft ->
             form messages singles model draft
@@ -117,7 +118,7 @@ view messages store { arrow } model =
                 none
 
             else
-                Ui.button (edit (Just (toDraft Nothing (SingleArrow.plain (nextLabel singles))))) "Add an arrow"
+                Ui.button (edit (Just (toDraft store.units Nothing (SingleArrow.plain (nextLabel singles))))) "Add an arrow"
     , resultsCard messages store singles model
     ]
 

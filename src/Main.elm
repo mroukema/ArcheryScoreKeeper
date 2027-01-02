@@ -32,6 +32,7 @@ import Target exposing (Face, Rules)
 import Task
 import Time exposing (Posix)
 import Ui
+import Units exposing (Units)
 
 
 
@@ -133,6 +134,7 @@ type Msg
     | PickedSingle (Maybe Tag)
     | ChoseTracking Bool
     | ChoseLabels Bool
+    | ChoseUnits Units
     | ChangedNumbered NumberedPage.Model
     | AddedSingles Int
     | CreatedSingles Int Posix
@@ -403,11 +405,11 @@ openPage url model =
                     |> Maybe.withDefault (ArrowsPage noArrowForms)
 
             else if url == buildUrl then
-                BuildPage { id = Nothing, form = FormatForm.blank }
+                BuildPage { id = Nothing, form = FormatForm.blank (Units.distance model.store.units) }
 
             else if String.startsWith (editUrl "") url then
                 Dict.get (String.dropLeft (String.length (editUrl "")) url) model.store.formats
-                    |> Maybe.map (\{ id, format } -> BuildPage { id = Just id, form = FormatForm.fromFormat format })
+                    |> Maybe.map (\{ id, format } -> BuildPage { id = Just id, form = FormatForm.fromFormat (Units.distance model.store.units) format })
                     |> Maybe.withDefault Home
 
             else if String.startsWith roundPrefix url then
@@ -549,7 +551,7 @@ update msg model =
                                 { open
                                     | setup =
                                         if open.setup == Nothing then
-                                            Just { distance = DistanceField.fromDistance open.rules.distance, size = SizeField.fromSize open.rules.size }
+                                            Just { distance = DistanceField.fromDistance (Units.distance model.store.units) open.rules.distance, size = SizeField.fromSize open.rules.size }
 
                                         else
                                             Nothing
@@ -666,6 +668,13 @@ update msg model =
                     in
                     saveRecord changed
                         { model | page = RoundPage { open | currentEnd = CurrentEnd.withQuivers (quivers model.store changed) open.currentEnd } }
+
+        ChoseUnits units ->
+            let
+                store =
+                    model.store
+            in
+            saveStore { store | units = units } model
 
         ChoseLabels shown ->
             let
@@ -1283,6 +1292,7 @@ homePage model =
                 , arrowsLink
                 ]
             ]
+        , settingsCard model.store
         , dataCard model
         ]
 
@@ -1298,6 +1308,21 @@ unreadableWarning model =
 
         Nothing ->
             none
+
+
+settingsCard : Store -> Element Msg
+settingsCard store =
+    Ui.card []
+        [ Ui.heading "Settings"
+        , Ui.option "Units"
+            (List.map (\units -> Ui.choice (store.units == units) (ChoseUnits units) (Units.name units)) Units.all)
+        , Ui.muted (Units.describe store.units)
+        , if Dict.isEmpty store.singles then
+            none
+
+          else
+            labelSwitch store
+        ]
 
 
 dataCard : Model -> Element Msg
@@ -1425,7 +1450,7 @@ arrowsPage model forms =
 
                       else
                         Ui.labelledButton ("Edit " ++ arrow.name)
-                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) arrow.length), lengthUnit = Maybe.withDefault ArrowLength.Inches (Maybe.map .unit arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
+                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) arrow.length), lengthUnit = Maybe.withDefault (Units.length model.store.units) (Maybe.map .unit arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
                             "Edit"
                     , if model.store.defaultArrow == id then
                         el [ padding 12, Font.semiBold ] (text "Default")
@@ -1452,7 +1477,7 @@ arrowsPage model forms =
                 arrowForm model arrow
 
             ( Nothing, Nothing ) ->
-                column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", lengthUnit = ArrowLength.Inches, shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows", partsCard model.store ]
+                column [ width fill, spacing 24 ] [ Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", lengthUnit = Units.length model.store.units, shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows", partsCard model.store ]
         ]
 
 
@@ -1484,12 +1509,6 @@ numberedPage model page =
                         model.store
                         custom
                         page
-                    ++ [ if List.isEmpty (Rounds.singlesOf page.set model.store) then
-                            none
-
-                         else
-                            Ui.card [] [ labelSwitch model.store ]
-                       ]
 
             Nothing ->
                 [ backLink arrowsUrl "Your arrows"
