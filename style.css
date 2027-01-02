@@ -1,4 +1,57 @@
 /* Always leave room for the scroll bar, so the target does not change size. */
 html {
     overflow-y: scroll;
+    background-color: var(--page);
 }
+
+/* The colors of the app. Ui.elm has a name for each. */
+:root {
+    color-scheme: light;
+    --page: #eaf0f1;
+    --surface: #ffffff;
+    --ink: #14242a;
+    --muted: #54666d;
+    --line: #cfdadd;
+    --accent: #0b6374;
+    --accent-strong: #074a57;
+    --on-accent: #ffffff;
+    --highlight: #fff3a8;
+    --danger: #b0201c;
+}
+
+/* index.html sets this, also when the device is dark and the app follows it. */
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0e1619;
+    --surface: #18242a;
+    --ink: #e4ebed;
+    --muted: #a0b2b9;
+    --line: #37494f;
+    --accent: #6fc3d3;
+    --accent-strong: #97d9e5;
+    --on-accent: #0b2026;
+    --highlight: #453e12;
+    --danger: #ff9a92;
+}
+
+/* More specific than the styles that elm-ui makes. */
+html .background-page { background-color: var(--page); }
+html .background-surface { background-color: var(--surface); }
+html .background-accent { background-color: var(--accent); }
+html .background-highlight { background-color: var(--highlight); }
+
+html .border-line { border-color: var(--line); }
+html .border-muted { border-color: var(--muted); }
+html .border-accent { border-color: var(--accent); }
+
+html .font-ink { color: var(--ink); }
+html .font-muted { color: var(--muted); }
+html .font-accent { color: var(--accent); }
+html .font-on-accent { color: var(--on-accent); }
+html .font-danger { color: var(--danger); }
+
+html .hover-background-page:hover { background-color: var(--page); }
+html .hover-background-accent-strong:hover { background-color: var(--accent-strong); }
+html .hover-border-accent:hover { border-color: var(--accent); }
+html .hover-border-danger:hover { border-color: var(--danger); }
+html .hover-font-accent-strong:hover { color: var(--accent-strong); }

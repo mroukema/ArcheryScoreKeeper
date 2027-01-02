@@ -4,7 +4,44 @@
     <meta charset="utf-8">
     <title>Iocheaira</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#eaf0f1">
     <link rel="stylesheet" href="style.css" />
+    <script>
+    // Here, so that the page is never shown in the wrong colors first.
+    var appTheme = (function () {
+        var key = "archeryTheme";
+        var deviceIsDark = window.matchMedia("(prefers-color-scheme: dark)");
+        var chosen = null;
+        try {
+            chosen = localStorage.getItem(key);
+        } catch (e) {
+            console.warn("Could not load " + key, e);
+        }
+
+        function show() {
+            var dark = chosen === "dark" || (chosen !== "light" && deviceIsDark.matches);
+            var root = document.documentElement;
+            root.dataset.theme = dark ? "dark" : "light";
+            // For the bars of the browser around the page.
+            document.querySelector("meta[name=theme-color]").content =
+                getComputedStyle(root).getPropertyValue("--page").trim();
+        }
+
+        show();
+        if (deviceIsDark.addEventListener) {
+            deviceIsDark.addEventListener("change", show);
+        }
+
+        return {
+            key: key,
+            chosen: chosen,
+            choose: function (theme) {
+                chosen = theme;
+                show();
+            }
+        };
+    })();
+    </script>
   </head>
   <body>
     <div id="elmMain"></div>
@@ -44,6 +81,7 @@
             flags: {
                 saved: known,
                 legacy: load(legacyKey),
+                theme: appTheme.chosen,
                 page: location.hash,
                 now: Date.now()
             }
@@ -53,6 +91,18 @@
             known = json;
             if (!store(roundsKey, json)) {
                 app.ports.saveFailed.send(null);
+            }
+        });
+
+        app.ports.saveTheme.subscribe(function (theme) {
+            appTheme.choose(theme);
+            store(appTheme.key, theme);
+        });
+
+        window.addEventListener("storage", function (event) {
+            if (event.key === appTheme.key) {
+                appTheme.choose(event.newValue);
+                app.ports.themeChanged.send(event.newValue || "");
             }
         });
 

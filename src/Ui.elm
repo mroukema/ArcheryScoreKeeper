@@ -1,11 +1,11 @@
-module Ui exposing (arrowNumber, button, card, chipButton, choice, colorChoice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (Color(..), arrowNumber, background, border, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, font, heading, hoverBackground, hoverBorder, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
 
 import ArrowColor exposing (ArrowColor)
 import ArrowPart exposing (PartType)
-import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, rgba255, shrink, spacing, text, width, wrappedRow)
+import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, padding, paddingXY, paragraph, px, rgb255, rgba255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
 import Element.Font as Font
@@ -16,17 +16,90 @@ import Target exposing (Face, Rules)
 import Types exposing (Score)
 
 
-colors =
-    { page = rgb255 234 240 241
-    , surface = rgb255 255 255 255
-    , ink = rgb255 20 36 42
-    , muted = rgb255 84 102 109
-    , line = rgb255 207 218 221
-    , accent = rgb255 11 99 116
-    , accentDark = rgb255 7 74 87
-    , highlight = rgb255 255 243 168
-    , danger = rgb255 176 32 28
-    }
+{-| What a color is for. style.css has the colors themselves, for light and dark. They
+cannot be here, as elm-ui has no colors that change with the theme.
+-}
+type Color
+    = Page
+    | Surface
+    | Ink
+    | Muted
+    | Line
+    | Accent
+    | AccentStrong
+    | OnAccent
+    | Highlight
+    | Danger
+
+
+background : Color -> Attribute msg
+background =
+    colorClass "background"
+
+
+border : Color -> Attribute msg
+border =
+    colorClass "border"
+
+
+font : Color -> Attribute msg
+font =
+    colorClass "font"
+
+
+hoverBackground : Color -> Attribute msg
+hoverBackground =
+    colorClass "hover-background"
+
+
+hoverBorder : Color -> Attribute msg
+hoverBorder =
+    colorClass "hover-border"
+
+
+hoverFont : Color -> Attribute msg
+hoverFont =
+    colorClass "hover-font"
+
+
+{-| Every combination that is used has to be in style.css.
+-}
+colorClass : String -> Color -> Attribute msg
+colorClass property color =
+    let
+        name =
+            case color of
+                Page ->
+                    "page"
+
+                Surface ->
+                    "surface"
+
+                Ink ->
+                    "ink"
+
+                Muted ->
+                    "muted"
+
+                Line ->
+                    "line"
+
+                Accent ->
+                    "accent"
+
+                AccentStrong ->
+                    "accent-strong"
+
+                OnAccent ->
+                    "on-accent"
+
+                Highlight ->
+                    "highlight"
+
+                Danger ->
+                    "danger"
+    in
+    htmlAttribute (HtmlAttr.class (property ++ "-" ++ name))
 
 
 card : List (Attribute msg) -> List (Element msg) -> Element msg
@@ -35,10 +108,10 @@ card attributes =
         ([ width fill
          , padding 12
          , spacing 12
-         , Background.color colors.surface
+         , background Surface
          , Border.rounded 10
          , Border.width 1
-         , Border.color colors.line
+         , border Line
          ]
             ++ attributes
         )
@@ -51,7 +124,7 @@ heading title =
 
 muted : String -> Element msg
 muted content =
-    paragraph [ Font.size 14, Font.color colors.muted, spacing 4 ] [ text content ]
+    paragraph [ Font.size 14, font Muted, spacing 4 ] [ text content ]
 
 
 notice : List (Element msg) -> Element msg
@@ -60,7 +133,7 @@ notice =
         [ width fill
         , padding 12
         , spacing 10
-        , Background.color colors.highlight
+        , background Highlight
         , Border.rounded 10
         , Font.size 16
         , Region.announce
@@ -86,20 +159,20 @@ buttonShape =
 
 plain : List (Attribute msg)
 plain =
-    [ Background.color colors.surface
-    , Border.color colors.line
-    , Font.color colors.accent
-    , mouseOver [ Border.color colors.accent ]
+    [ background Surface
+    , border Line
+    , font Accent
+    , hoverBorder Accent
     ]
 
 
 primary : List (Attribute msg)
 primary =
-    [ Background.color colors.accent
-    , Border.color colors.accent
-    , Font.color colors.surface
+    [ background Accent
+    , border Accent
+    , font OnAccent
     , Font.semiBold
-    , mouseOver [ Background.color colors.accentDark ]
+    , hoverBackground AccentStrong
     ]
 
 
@@ -122,10 +195,10 @@ primaryButton =
 dangerButton : msg -> String -> Element msg
 dangerButton =
     styledButton
-        [ Background.color colors.surface
-        , Border.color colors.line
-        , Font.color colors.danger
-        , mouseOver [ Border.color colors.danger ]
+        [ background Surface
+        , border Line
+        , font Danger
+        , hoverBorder Danger
         ]
 
 
@@ -169,12 +242,11 @@ colorChoice chosen msg color =
         [ padding 3
         , Border.rounded 24
         , Border.width 3
-        , Border.color <|
-            if chosen then
-                colors.accent
+        , if chosen then
+            border Accent
 
-            else
-                rgba255 0 0 0 0
+          else
+            Border.color (rgba255 0 0 0 0)
         , Region.description (ArrowColor.name color)
         , htmlAttribute
             (HtmlAttr.attribute "aria-pressed" <|
@@ -192,7 +264,7 @@ colorChoice chosen msg color =
                 , height (px 32)
                 , Border.rounded 16
                 , Border.width 1
-                , Border.color colors.muted
+                , border Muted
                 , Background.color (arrowColor color)
                 ]
                 Element.none
@@ -220,7 +292,7 @@ arrowNumber attributes { label, color } =
                         , Font.color (arrowColor (ArrowColor.onTop used))
                         , Border.rounded 5
                         , Border.width 1
-                        , Border.color colors.muted
+                        , border Muted
                         , paddingXY 5 1
                         ]
 
@@ -282,9 +354,12 @@ xLineOption toMsg rules =
         Element.none
 
 
+{-| elm-ui puts classes on another part than the one with the border, so these colors
+have to suit both light and dark.
+-}
 inputStyle : List (Attribute msg)
 inputStyle =
-    [ Border.rounded 8, Border.color colors.line, paddingXY 12 12, Font.size 16 ]
+    [ Border.rounded 8, Background.color (rgba255 0 0 0 0), Border.color (rgba255 110 140 150 0.5), paddingXY 12 12, Font.size 16 ]
 
 
 {-| Phones then show a keyboard with numbers and a decimal point or comma.
@@ -312,12 +387,11 @@ chipButton { selected, description, onPress } chip =
     Input.button
         [ Border.rounded 23
         , Border.width 3
-        , Border.color <|
-            if selected then
-                colors.accent
+        , if selected then
+            border Accent
 
-            else
-                Element.rgba 0 0 0 0
+          else
+            Border.color (rgba255 0 0 0 0)
         , Region.description description
         ]
         { onPress = Just onPress, label = chip }
@@ -341,25 +415,26 @@ scoreChip size face maybeScore =
     case maybeScore of
         Just score ->
             let
-                ( background, ink ) =
+                -- The same in the dark, like the target.
+                ( ring, ink ) =
                     case Target.ringColor face score of
                         Just "black" ->
-                            ( "#1c1c1c", colors.surface )
+                            ( "#1c1c1c", rgb255 255 255 255 )
 
                         Just color ->
-                            ( color, colors.ink )
+                            ( color, rgb255 20 36 42 )
 
                         Nothing ->
-                            ( "#dde4e6", colors.ink )
+                            ( "#dde4e6", rgb255 20 36 42 )
             in
             el
                 (shape
                     ++ [ Border.color (Element.rgba 0 0 0 0.3)
                        , Font.color ink
-                       , htmlAttribute (HtmlAttr.style "background-color" background)
+                       , htmlAttribute (HtmlAttr.style "background-color" ring)
                        ]
                 )
                 (el [ centerX, centerY ] (text score.label))
 
         Nothing ->
-            el (shape ++ [ Border.dashed, Border.color colors.muted ]) Element.none
+            el (shape ++ [ Border.dashed, border Muted ]) Element.none

@@ -15,8 +15,7 @@ import CurrentEnd
 import Dict exposing (Dict)
 import Distance exposing (Distance)
 import DistanceField
-import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, link, maximum, mouseOver, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
-import Element.Background as Background
+import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, link, maximum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
@@ -33,6 +32,7 @@ import SizeField
 import Svg exposing (Svg)
 import Target exposing (Face, Rules)
 import Task
+import Theme exposing (Theme)
 import Time exposing (Posix)
 import Ui
 import Units exposing (Units)
@@ -58,6 +58,7 @@ stored. `page` is the part of the address from the # on.
 type alias Flags =
     { saved : Maybe String
     , legacy : Maybe String
+    , theme : Maybe String
     , page : String
     , now : Int
     }
@@ -81,6 +82,7 @@ init flags =
             , imported = Nothing
             , unreadable = Nothing
             , saveFailed = False
+            , theme = Theme.fromId (Maybe.withDefault "" flags.theme)
             }
 
         ( model, cmd ) =
@@ -139,6 +141,8 @@ type Msg
     | ChoseTracking Bool
     | ChoseLabels Bool
     | ChoseUnits Units
+    | ChoseTheme Theme
+    | ThemeChanged String
     | ChangedNumbered NumberedPage.Model
     | AddedSingles Int
     | CreatedSingles Int Posix
@@ -202,6 +206,7 @@ type alias Model =
     , imported : Maybe String
     , unreadable : Maybe String
     , saveFailed : Bool
+    , theme : Theme
     }
 
 
@@ -702,6 +707,12 @@ update msg model =
                     in
                     saveRecord changed
                         { model | page = RoundPage { open | currentEnd = CurrentEnd.withQuivers (quivers model.store changed) open.currentEnd } }
+
+        ChoseTheme theme ->
+            ( { model | theme = theme }, Ports.saveTheme (Theme.id theme) )
+
+        ThemeChanged theme ->
+            ( { model | theme = Theme.fromId theme }, Cmd.none )
 
         ChoseUnits units ->
             let
@@ -1353,6 +1364,7 @@ subscriptions model =
         , Time.every 10000 Ticked
         , Ports.pageChanged PageChanged
         , Ports.roundsChanged RoundsChanged
+        , Ports.themeChanged ThemeChanged
         , Ports.saveFailed (\_ -> SaveFailed)
         , Ports.pickedFile PickedFile
         , case model.page of
@@ -1371,8 +1383,8 @@ subscriptions model =
 view : Model -> Html Msg
 view model =
     Element.layout
-        [ Background.color Ui.colors.page
-        , Font.color Ui.colors.ink
+        [ Ui.background Ui.Page
+        , Ui.font Ui.Ink
         , Font.size 16
         , Font.family [ Font.typeface "system-ui", Font.typeface "-apple-system", Font.typeface "Segoe UI", Font.typeface "Roboto", Font.sansSerif ]
         ]
@@ -1434,7 +1446,7 @@ saveWarning model =
 
 backLink : String -> String -> Element Msg
 backLink url name =
-    link [ paddingXY 0 12, Font.color Ui.colors.accent, mouseOver [ Font.color Ui.colors.accentDark ] ]
+    link [ paddingXY 0 12, Ui.font Ui.Accent, Ui.hoverFont Ui.AccentStrong ]
         { url = url, label = text ("‹ " ++ name) }
 
 
@@ -1500,7 +1512,7 @@ homePage model =
                 , bowsLink
                 ]
             ]
-        , settingsCard model.store
+        , settingsCard model.theme model.store
         , dataCard model
         ]
 
@@ -1518,10 +1530,18 @@ unreadableWarning model =
             none
 
 
-settingsCard : Store -> Element Msg
-settingsCard store =
+settingsCard : Theme -> Store -> Element Msg
+settingsCard theme store =
     Ui.card []
         [ Ui.heading "Settings"
+        , Ui.option "Appearance"
+            (List.map (\other -> Ui.choice (theme == other) (ChoseTheme other) (Theme.name other)) Theme.all)
+        , Ui.muted <|
+            if theme == Theme.Auto then
+                "Light or dark, like your device."
+
+            else
+                "This is only for this device."
         , Ui.option "Units"
             (List.map (\units -> Ui.choice (store.units == units) (ChoseUnits units) (Units.name units)) Units.all)
         , Ui.muted (Units.describe store.units)
@@ -1569,8 +1589,8 @@ roundLink zone record =
         [ width fill
         , paddingXY 12 14
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-        , Border.color Ui.colors.line
-        , mouseOver [ Background.color Ui.colors.page ]
+        , Ui.border Ui.Line
+        , Ui.hoverBackground Ui.Page
         ]
         { url = roundUrl record.id
         , label =
@@ -1598,7 +1618,7 @@ roundLink zone record =
                 , column [ alignRight, spacing 6 ]
                     [ el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ]
                         (text (String.fromInt (Scorecard.total record.scorecard)))
-                    , el [ alignRight, Font.size 14, Font.color Ui.colors.muted ]
+                    , el [ alignRight, Font.size 14, Ui.font Ui.Muted ]
                         (text (String.fromInt (Scorecard.xCount record.scorecard) ++ " X"))
                     ]
                 ]
@@ -1611,13 +1631,13 @@ roundLink zone record =
 
 arrowsLink : Element Msg
 arrowsLink =
-    link [ alignRight, padding 12, Font.color Ui.colors.accent, Region.description "Manage your arrows" ]
+    link [ alignRight, padding 12, Ui.font Ui.Accent, Region.description "Manage your arrows" ]
         { url = arrowsUrl, label = text "Manage" }
 
 
 bowsLink : Element Msg
 bowsLink =
-    link [ alignRight, padding 12, Font.color Ui.colors.accent, Region.description "Manage your bows" ]
+    link [ alignRight, padding 12, Ui.font Ui.Accent, Region.description "Manage your bows" ]
         { url = bowsUrl, label = text "Manage" }
 
 
@@ -1751,14 +1771,14 @@ arrowsPage model forms =
                 , padding 12
                 , spacing 8
                 , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-                , Border.color Ui.colors.line
+                , Ui.border Ui.Line
                 ]
                 [ column [ width (Element.minimum 170 fill), spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text arrow.name ]
                     , Ui.muted (ArrowType.describe arrow)
                     , case id of
                         Just set ->
-                            link [ paddingXY 0 8, Font.size 14, Font.color Ui.colors.accent, Region.description ("Numbers of " ++ arrow.name) ]
+                            link [ paddingXY 0 8, Font.size 14, Ui.font Ui.Accent, Region.description ("Numbers of " ++ arrow.name) ]
                                 { url = numberedUrl set
                                 , label =
                                     text <|
@@ -1948,7 +1968,7 @@ partsCard store =
                 , padding 12
                 , spacing 8
                 , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-                , Border.color Ui.colors.line
+                , Ui.border Ui.Line
                 ]
                 [ column [ width fill, spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text partType.name ]
@@ -2135,7 +2155,7 @@ formatRow arrow bow customId format =
             Rounds.bowProblems (Prescribed format) bow
 
         problem content =
-            paragraph [ Font.size 14, Font.color Ui.colors.danger ] [ text content ]
+            paragraph [ Font.size 14, Ui.font Ui.Danger ] [ text content ]
 
         allowed =
             List.isEmpty problems && List.isEmpty bowProblems
@@ -2145,7 +2165,7 @@ formatRow arrow bow customId format =
         , padding 12
         , spacing 12
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-        , Border.color Ui.colors.line
+        , Ui.border Ui.Line
         ]
         [ column [ width fill, spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text format.name ]
@@ -2168,7 +2188,7 @@ formatRow arrow bow customId format =
             ]
         , case customId of
             Just id ->
-                link [ padding 12, Font.color Ui.colors.accent, Region.description ("Edit " ++ format.name) ]
+                link [ padding 12, Ui.font Ui.Accent, Region.description ("Edit " ++ format.name) ]
                     { url = editUrl id, label = text "Edit" }
 
             Nothing ->
@@ -2760,7 +2780,7 @@ currentEndCard store open record =
 
                   else
                     el [ height (px 44), width fill ] <|
-                        el [ centerY, Font.color Ui.colors.muted ] (text hint)
+                        el [ centerY, Ui.font Ui.Muted ] (text hint)
                 , if placed > 0 then
                     Ui.button RemovedArrow "Remove arrow"
 
@@ -2784,7 +2804,7 @@ currentEndCard store open record =
             []
 
          else
-            [ Background.color Ui.colors.highlight ]
+            [ Ui.background Ui.Highlight ]
         )
         [ row [ width fill ]
             [ Ui.heading name
@@ -2860,7 +2880,7 @@ scorecardCard screen open record =
                             , plural arrows "arrow"
                             , oneDecimal (toFloat total / toFloat arrows) ++ " average"
                             ]
-                , endColumns [ Font.size 13, Font.color Ui.colors.muted, paddingXY 8 6 ]
+                , endColumns [ Font.size 13, Ui.font Ui.Muted, paddingXY 8 6 ]
                     { number = text "End"
                     , scores = text "Arrows"
                     , sum = text "Sum"
@@ -2907,7 +2927,7 @@ endRow screen open mixed canEdit endNumber end running =
 
         content =
             endColumns [ paddingXY 8 8 ]
-                { number = el [ Font.color Ui.colors.muted ] (text (String.fromInt endNumber))
+                { number = el [ Ui.font Ui.Muted ] (text (String.fromInt endNumber))
                 , scores =
                     column [ width fill, spacing 4 ]
                         [ wrappedRow [ width fill, spacing 3 ]
@@ -2948,19 +2968,19 @@ endRow screen open mixed canEdit endNumber end running =
         attributes =
             [ width fill
             , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-            , Border.color Ui.colors.line
-            , Background.color <|
+            , Ui.border Ui.Line
+            , Ui.background <|
                 if isOpen then
-                    Ui.colors.highlight
+                    Ui.Highlight
 
                 else
-                    Ui.colors.surface
+                    Ui.Surface
             ]
     in
     if canEdit && Scorecard.placed end /= Nothing then
         Input.button
             (attributes
-                ++ [ mouseOver [ Background.color Ui.colors.page ]
+                ++ [ Ui.hoverBackground Ui.Page
                    , Region.description <|
                         "Change end "
                             ++ String.fromInt endNumber

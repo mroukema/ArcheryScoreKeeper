@@ -183,7 +183,7 @@ singleRow onEdit { single } =
         , paddingXY 12 8
         , spacing 12
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-        , Border.color Ui.colors.line
+        , Ui.border Ui.Line
         ]
         [ el [ width (shrink |> minimum 36) ] (Ui.arrowNumber [ Font.bold, Font.size 18 ] single)
         , el [ width fill ] (Ui.muted (String.join ", " details))
@@ -331,7 +331,7 @@ resultsCard messages store singles model =
                       else
                         Ui.muted (Target.faceName face)
                     ]
-                    :: columns [ Font.size 13, Font.color Ui.colors.muted ] [ "Arrow", "Shots", "X", "Average", "Difference" ]
+                    :: columns [ Font.size 13, Ui.font Ui.Muted ] [ "Arrow", "Shots", "X", "Average", "Difference" ]
                     :: List.filterMap line singles
                     ++ [ resultRow [ Font.semiBold ] face "All" onFace "" ]
                 )
@@ -360,7 +360,7 @@ columns attributes cells =
          , spacing 4
          , Font.variant Font.tabularNumbers
          , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-         , Border.color Ui.colors.line
+         , Ui.border Ui.Line
          ]
             ++ attributes
         )

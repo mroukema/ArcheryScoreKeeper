@@ -63,7 +63,7 @@ view toMsg model =
             )
         , case toDistance model of
             Err problem ->
-                el [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] (text problem)
+                el [ Font.size 14, Ui.font Ui.Danger, Region.announce ] (text problem)
 
             Ok _ ->
                 none
