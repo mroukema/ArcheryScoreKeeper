@@ -100,24 +100,4 @@
     </g>
     <circle cx="174" cy="198" r="12.5" stroke-width="1.2"/>
   </g>
-
-  <g transform="translate(12, 12)" font-family="Arial, Helvetica, sans-serif" fill="#1a1a1a">
-    <circle cx="14" cy="14" r="12" fill="none" stroke="#1a1a1a" stroke-width="2"/>
-    <text x="14" y="17" font-size="6.5" font-weight="bold" text-anchor="middle">NFAA</text>
-    <text x="32" y="11" font-size="7.5" font-weight="bold">Group 4 &#8212; NFA-26 (Gray Squirrel)</text>
-    <text x="32" y="21" font-size="6" fill="#444444">IFAA / NFAA Official Field Target (43.2 &#215; 35.6 cm)</text>
-  </g>
-
-  <g transform="translate(362, 12)" font-family="Arial, Helvetica, sans-serif" fill="#1a1a1a">
-    <polygon points="12,2 22,24 2,24" fill="none" stroke="#1a1a1a" stroke-width="1.8"/>
-    <text x="27" y="12" font-size="6.5" font-weight="bold">Approved</text>
-    <text x="27" y="20" font-size="6.5" font-weight="bold">for IFAA Use</text>
-  </g>
-
-  <g transform="translate(12, 298)" font-family="Arial, Helvetica, sans-serif">
-    <rect x="0" y="0" width="66" height="46" fill="#ffffff" stroke="#1a1a1a" stroke-width="0.8"/>
-    <text x="33" y="15" font-size="6.5" font-weight="bold" text-anchor="middle" fill="#1a1a1a">GROUP 4</text>
-    <text x="33" y="26" font-size="6" text-anchor="middle" fill="#333333">20 Yards Max.</text>
-    <text x="33" y="36" font-size="6" text-anchor="middle" fill="#333333">10 Yards Min.</text>
-  </g>
 </svg>
