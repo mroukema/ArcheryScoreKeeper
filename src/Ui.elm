@@ -1,4 +1,4 @@
-module Ui exposing (button, card, choice, colors, dangerButton, heading, labelledButton, linkButton, muted, notice, option, primaryButton, scoreChip, xLineOption)
+module Ui exposing (button, card, choice, colors, dangerButton, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
@@ -176,12 +176,30 @@ option name choices =
         ]
 
 
+{-| Nothing to choose for a target without an X.
+-}
 xLineOption : (Rules -> msg) -> Rules -> Element msg
 xLineOption toMsg rules =
-    option "An arrow touching the X line"
-        [ choice (not rules.innerX) (toMsg { rules | innerX = False }) "Scores up"
-        , choice rules.innerX (toMsg { rules | innerX = True }) "Scores down"
-        ]
+    if Target.hasX rules.face then
+        option "An arrow touching the X line"
+            [ choice (not rules.innerX) (toMsg { rules | innerX = False }) "Scores up"
+            , choice rules.innerX (toMsg { rules | innerX = True }) "Scores down"
+            ]
+
+    else
+        Element.none
+
+
+inputStyle : List (Attribute msg)
+inputStyle =
+    [ Border.rounded 8, Border.color colors.line, paddingXY 12 12, Font.size 16 ]
+
+
+{-| Phones then show a keyboard with numbers.
+-}
+numberInputStyle : List (Attribute msg)
+numberInputStyle =
+    inputStyle ++ [ Font.center, htmlAttribute (HtmlAttr.attribute "inputmode" "numeric") ]
 
 
 

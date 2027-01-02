@@ -7,7 +7,7 @@
 
 var PREFIX = "archery-score-keeper-";
 var CACHE = PREFIX + "__VERSION__";
-var FILES = ["./", "elm.js", "style.css"];
+var FILES = ["./", "elm.js", "style.css", "bear-target-face.svg", "squirrel-target-face.svg"];
 
 self.addEventListener("install", function (event) {
     event.waitUntil(

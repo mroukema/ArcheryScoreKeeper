@@ -3,22 +3,30 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
-import Element exposing (Element, column, el, htmlAttribute, none, paddingXY, px, row, spacing, text, width, wrappedRow)
-import Element.Border as Border
+import DistanceField
+import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Format exposing (Format)
-import Html.Attributes as HtmlAttr
+import Format exposing (Format, Stage)
 import Target exposing (Rules)
 import Ui
 
 
-{-| Numbers are kept as typed.
+{-| One part is `open` to be changed, the others are only summed up.
 -}
 type alias Model =
     { name : String
-    , rules : Rules
+    , parts : List Part
+    , open : Int
+    }
+
+
+{-| A stage with its numbers as typed. The distance in the rules is not used.
+-}
+type alias Part =
+    { rules : Rules
+    , distance : DistanceField.Model
     , ends : String
     , arrows : String
     }
@@ -26,56 +34,125 @@ type alias Model =
 
 type Msg
     = Named String
-    | ChoseRules Rules
-    | TypedEnds String
-    | TypedArrows String
+    | Opened Int
+    | Changed Part
+    | Added
+    | Removed
+    | MovedUp
 
 
 blank : Model
 blank =
     { name = ""
-    , rules = Target.defaultRules
-    , ends = "10"
-    , arrows = "3"
+    , parts =
+        [ { rules = Target.defaultRules
+          , distance = DistanceField.fromDistance Nothing
+          , ends = "10"
+          , arrows = "3"
+          }
+        ]
+    , open = 0
     }
 
 
 fromFormat : Format -> Model
 fromFormat format =
     { name = format.name
-    , rules = format.rules
-    , ends = String.fromInt format.ends
-    , arrows = String.fromInt format.arrows
+    , parts =
+        List.map
+            (\stage ->
+                { rules = stage.rules
+                , distance = DistanceField.fromDistance stage.rules.distance
+                , ends = String.fromInt stage.ends
+                , arrows = String.fromInt stage.arrows
+                }
+            )
+            format.stages
+    , open = 0
     }
 
 
 update : Msg -> Model -> Model
 update msg model =
+    let
+        before =
+            List.take model.open model.parts
+
+        openPart =
+            List.take 1 (List.drop model.open model.parts)
+
+        after =
+            List.drop (model.open + 1) model.parts
+    in
     case msg of
         Named name ->
             { model | name = name }
 
-        ChoseRules rules ->
-            { model | rules = rules }
+        Opened index ->
+            { model | open = index }
 
-        TypedEnds ends ->
-            { model | ends = ends }
+        Changed part ->
+            { model | parts = before ++ part :: after }
 
-        TypedArrows arrows ->
-            { model | arrows = arrows }
+        Added ->
+            -- Usually only one or two things differ from the part before it.
+            { model
+                | parts = model.parts ++ List.take 1 (List.reverse model.parts)
+                , open = List.length model.parts
+            }
+
+        Removed ->
+            if List.length model.parts > 1 then
+                { model | parts = before ++ after, open = min model.open (List.length model.parts - 2) }
+
+            else
+                model
+
+        MovedUp ->
+            if model.open > 0 then
+                { model
+                    | parts = List.take (model.open - 1) model.parts ++ openPart ++ List.drop (model.open - 1) before ++ after
+                    , open = model.open - 1
+                }
+
+            else
+                model
 
 
-{-| Nothing as long as something is missing or wrong.
+{-| The problem is what to tell the user.
 -}
-toFormat : Model -> Maybe Format
+toFormat : Model -> Result String Format
 toFormat model =
-    if String.trim model.name == "" then
-        Nothing
+    let
+        stages =
+            List.filterMap toStage model.parts
+
+        format =
+            Format (String.trim model.name) stages
+    in
+    if format.name == "" then
+        Err "Give the round a name to save it."
+
+    else if List.length stages < List.length model.parts then
+        Err "Correct the numbers to save it."
+
+    else if Format.endCount format > Format.maxEnds then
+        Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt (Format.endCount format) ++ ".")
 
     else
-        Maybe.map2 (Format (String.trim model.name) model.rules)
-            (number Format.maxEnds model.ends)
-            (number Format.maxArrows model.arrows)
+        Ok format
+
+
+toStage : Part -> Maybe Stage
+toStage part =
+    let
+        rules =
+            part.rules
+    in
+    Maybe.map3 (\distance -> Stage { rules | distance = distance })
+        (Result.toMaybe (DistanceField.toDistance part.distance))
+        (number Format.maxEnds part.ends)
+        (number Format.maxArrows part.arrows)
 
 
 number : Int -> String -> Maybe Int
@@ -94,43 +171,102 @@ number most typed =
 view : Model -> Element Msg
 view model =
     let
-        rules =
-            model.rules
+        single =
+            List.length model.parts == 1
     in
-    Ui.card [ spacing 20 ]
-        [ Input.text inputStyle
-            { onChange = Named
-            , text = model.name
-            , placeholder = Nothing
-            , label = Input.labelAbove [ Font.semiBold ] (text "Name")
-            }
-        , Ui.option "Target"
-            (List.map
-                (\face -> Ui.choice (rules.face == face) (ChoseRules { rules | face = face }) (Target.faceName face))
-                Target.faces
-            )
-        , wrappedRow [ spacing 20 ]
-            [ numberInput "Ends" Format.maxEnds TypedEnds model.ends
-            , numberInput "Arrows per end" Format.maxArrows TypedArrows model.arrows
+    column [ width fill, spacing 12 ]
+        ([ Ui.card []
+            [ Input.text Ui.inputStyle
+                { onChange = Named
+                , text = model.name
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.semiBold ] (text "Name")
+                }
             ]
-        , Ui.xLineOption ChoseRules rules
-        , Ui.muted <|
-            case toFormat model of
-                Just format ->
-                    "Maximum score " ++ String.fromInt (Format.maxScore format)
-
-                Nothing ->
-                    if String.trim model.name == "" then
-                        "Give the round a name to save it."
+         ]
+            ++ List.indexedMap
+                (\index part ->
+                    if index == model.open then
+                        openPartCard single index part
 
                     else
-                        "Enter the number of ends and arrows to save it."
+                        closedPartCard index part
+                )
+                model.parts
+            ++ [ Ui.button Added "Add a part with another target or distance"
+               , Ui.muted <|
+                    case toFormat model of
+                        Ok format ->
+                            "Maximum score " ++ String.fromInt (Format.maxScore format)
+
+                        Err problem ->
+                            problem
+               ]
+        )
+
+
+partName : Int -> String
+partName index =
+    "Part " ++ String.fromInt (index + 1)
+
+
+closedPartCard : Int -> Part -> Element Msg
+closedPartCard index part =
+    Ui.card []
+        [ row [ width fill, spacing 12 ]
+            [ column [ width fill, spacing 6 ]
+                [ Ui.heading (partName index)
+                , case toStage part of
+                    Just stage ->
+                        Ui.muted (Target.describe stage.rules ++ ", " ++ Format.arrowsPerEnd stage)
+
+                    Nothing ->
+                        paragraph [ Font.size 14, Font.color Ui.colors.danger ] [ text "Some numbers need correcting" ]
+                ]
+            , el [ alignRight ] (Ui.labelledButton ("Change " ++ partName index) (Opened index) "Change")
+            ]
         ]
 
 
-inputStyle : List (Element.Attribute msg)
-inputStyle =
-    [ Border.rounded 8, Border.color Ui.colors.line, paddingXY 12 12, Font.size 16 ]
+openPartCard : Bool -> Int -> Part -> Element Msg
+openPartCard single index part =
+    let
+        rules =
+            part.rules
+    in
+    Ui.card [ spacing 20 ]
+        [ if single then
+            none
+
+          else
+            Ui.heading (partName index)
+        , Ui.option "Target"
+            (List.map
+                (\face -> Ui.choice (rules.face == face) (Changed { part | rules = { rules | face = face } }) (Target.faceName face))
+                Target.faces
+            )
+        , column [ width fill, spacing 8 ]
+            [ DistanceField.view (\distance -> Changed { part | distance = distance }) part.distance
+            , Ui.muted "Leave it empty to choose the distance when shooting."
+            ]
+        , wrappedRow [ spacing 20 ]
+            [ numberInput "Ends" Format.maxEnds (\ends -> Changed { part | ends = ends }) part.ends
+            , numberInput "Arrows per end" Format.maxArrows (\arrows -> Changed { part | arrows = arrows }) part.arrows
+            ]
+        , Ui.xLineOption (\changed -> Changed { part | rules = changed }) rules
+        , if single then
+            none
+
+          else
+            row [ spacing 8 ]
+                [ if index > 0 then
+                    Ui.button MovedUp "Move up"
+
+                  else
+                    none
+                , Ui.dangerButton Removed "Remove part"
+                ]
+        ]
 
 
 numberInput : String -> Int -> (String -> Msg) -> String -> Element Msg
@@ -146,13 +282,7 @@ numberInput label most toMsg typed =
         [ el [ Font.semiBold ] (text label)
         , row [ spacing 6 ]
             [ Ui.labelledButton ("Fewer: " ++ label) (step -1) "−"
-            , Input.text
-                (inputStyle
-                    ++ [ width (px 60)
-                       , Font.center
-                       , htmlAttribute (HtmlAttr.attribute "inputmode" "numeric")
-                       ]
-                )
+            , Input.text (width (px 60) :: Ui.numberInputStyle)
                 { onChange = toMsg
                 , text = typed
                 , placeholder = Nothing

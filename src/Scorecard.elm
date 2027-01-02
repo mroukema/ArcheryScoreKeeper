@@ -4,6 +4,7 @@ module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, decoder, e
 -}
 
 import Dict exposing (Dict)
+import Distance exposing (Distance)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Target exposing (Face(..), Rules)
@@ -101,6 +102,7 @@ encodeRules : Rules -> List ( String, Encode.Value )
 encodeRules rules =
     [ ( "target", Encode.string (faceId rules.face) )
     , ( "innerX", Encode.bool rules.innerX )
+    , ( "distance", Maybe.withDefault Encode.null (Maybe.map Distance.encode rules.distance) )
     ]
 
 
@@ -112,6 +114,12 @@ faceId face =
 
         Field ->
             "field"
+
+        Bear ->
+            "bear"
+
+        Squirrel ->
+            "squirrel"
 
 
 encodeEntry : Entry -> Encode.Value
@@ -148,9 +156,26 @@ endDecoder =
 
 rulesDecoder : Decoder Rules
 rulesDecoder =
-    Decode.map2 Rules
+    Decode.map3 Rules
         (Decode.field "target" faceDecoder)
         (Decode.field "innerX" Decode.bool)
+        distanceDecoder
+
+
+{-| Earlier versions did not have it. If it is there it has to be right.
+-}
+distanceDecoder : Decoder (Maybe Distance)
+distanceDecoder =
+    Decode.maybe (Decode.field "distance" Decode.value)
+        |> Decode.andThen
+            (\found ->
+                case found of
+                    Just _ ->
+                        Decode.field "distance" (Decode.nullable Distance.decoder)
+
+                    Nothing ->
+                        Decode.succeed Nothing
+            )
 
 
 faceDecoder : Decoder Face

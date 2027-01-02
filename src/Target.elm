@@ -1,6 +1,8 @@
-module Target exposing (Face(..), Rules, defaultRules, distance, elementId, faceName, faces, maxScore, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
+module Target exposing (Face(..), Rules, defaultRules, describe, distance, elementId, faceName, faces, hasX, maxScore, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
 
-import String exposing (fromFloat, fromInt)
+import Animal exposing (Animal)
+import Distance exposing (Distance)
+import String exposing (fromFloat)
 import Svg exposing (svg, Attribute, Svg)
 import Svg.Attributes exposing (cx, cy, r, fill, stroke, strokeWidth, d, id)
 import Svg.Attributes as SvgAttr
@@ -14,14 +16,18 @@ import Element exposing (Element, px)
 type Face
     = TenRing
     | Field
+    | Bear
+    | Squirrel
 
 
 {-| What an end is shot on. With `innerX` an arrow touching the X line scores
-down, so only arrows completely inside it are an X. Otherwise it scores up.
+down, so only arrows completely inside it are an X. Otherwise it scores up. The
+distance is only a label, and can be unknown.
 -}
 type alias Rules =
     { face : Face
     , innerX : Bool
+    , distance : Maybe Distance
     }
 
 
@@ -29,12 +35,13 @@ defaultRules : Rules
 defaultRules =
     { face = TenRing
     , innerX = True
+    , distance = Nothing
     }
 
 
 faces : List Face
 faces =
-    [ TenRing, Field ]
+    [ TenRing, Field, Bear, Squirrel ]
 
 
 faceName : Face -> String
@@ -46,19 +53,61 @@ faceName face =
         Field ->
             "Field"
 
+        Bear ->
+            "Black bear"
+
+        Squirrel ->
+            "Squirrel"
+
+
+{-| The target and, if known, the distance.
+-}
+describe : { a | face : Face, distance : Maybe Distance } -> String
+describe rules =
+    case rules.distance of
+        Just known ->
+            faceName rules.face ++ ", " ++ Distance.toString known
+
+        Nothing ->
+            faceName rules.face
+
 
 {-| The most one arrow can score.
 -}
 maxScore : Face -> Int
 maxScore face =
-    List.map (.score >> .value) (targetFor face).spec
+    List.map (.score >> .value) (scoreColors face)
         |> List.maximum
         |> Maybe.withDefault 0
 
 
+hasX : Face -> Bool
+hasX face =
+    List.any (\{ score } -> score.label == "X") (scoreColors face)
+
+
+{-| Every score on the target, with its color there.
+-}
+scoreColors : Face -> List { score : Score, color : String }
+scoreColors face =
+    case (targetFor face).scoring of
+        Rings rings ->
+            List.map (\ring -> { score = ring.score, color = ring.ringColor }) rings
+
+        Zones animal ->
+            List.map (\{ score, color } -> { score = score, color = color }) animal.zones
+
+
 scoreArrow : Rules -> ArrowSpec -> Shot
-scoreArrow rules =
-    scorePos { defaultScoringOptions | innerXs = rules.innerX } (targetFor rules.face).spec
+scoreArrow rules arrow =
+    case (targetFor rules.face).scoring of
+        Rings rings ->
+            scorePos { defaultScoringOptions | innerXs = rules.innerX } rings arrow
+
+        Zones animal ->
+            Animal.zoneAt arrow animal
+                |> Maybe.map (\zone -> Shot arrow zone.score)
+                |> Maybe.withDefault (compareShot arrow)
 
 
 viewBoxToAttributeString : ViewBox -> String
@@ -196,9 +245,14 @@ distance posA posB =
 type alias Target msg =
     { id : String
     , view : Svg msg
-    , spec : TargetSpec
+    , scoring : Scoring
     , viewBox : ViewBox
     }
+
+
+type Scoring
+    = Rings TargetSpec
+    | Zones Animal
 
 
 type alias TargetSpec =
@@ -275,7 +329,7 @@ fieldTarget : Target msg
 fieldTarget =
     { id = "FieldTarget"
     , view = targetGenerator fieldTargetSpec
-    , spec = fieldTargetSpec
+    , scoring = Rings fieldTargetSpec
     , viewBox = ViewBox -40 -40 80 80
     }
 
@@ -283,7 +337,7 @@ tenRingTarget : Target msg
 tenRingTarget =
     { id = "TenRingTarget"
     , view = targetGenerator tenRingSpec
-    , spec = tenRingSpec
+    , scoring = Rings tenRingSpec
     , viewBox = ViewBox -45 -45 90 90
     }
 
@@ -297,16 +351,60 @@ targetFor face =
         Field ->
             fieldTarget
 
+        Bear ->
+            animalTarget "BearTarget" Animal.bear
+
+        Squirrel ->
+            animalTarget "SquirrelTarget" Animal.squirrel
+
+
+animalTarget : String -> Animal -> Target msg
+animalTarget targetId animal =
+    let
+        box =
+            ViewBox -45 -45 90 90
+    in
+    { id = targetId
+    , view =
+        Svg.g [ SvgAttr.pointerEvents "none" ]
+            [ Svg.rect
+                [ SvgAttr.x (fromFloat box.left)
+                , SvgAttr.y (fromFloat box.top)
+                , SvgAttr.width (fromFloat box.width)
+                , SvgAttr.height (fromFloat box.height)
+                , fill "white"
+                ]
+                []
+            , Svg.image
+                [ SvgAttr.xlinkHref animal.href
+                , SvgAttr.width (fromFloat animal.width)
+                , SvgAttr.height (fromFloat animal.height)
+                , SvgAttr.transform
+                    ("scale("
+                        ++ fromFloat (box.width / animal.side)
+                        ++ ") translate("
+                        ++ fromFloat -animal.middle.x
+                        ++ ", "
+                        ++ fromFloat -animal.middle.y
+                        ++ ")"
+                    )
+                ]
+                []
+            ]
+    , scoring = Zones animal
+    , viewBox = box
+    }
+
 
 {-| The color of the ring that gives this score, or Nothing for a miss. An X is
 in the same color as the ring around it.
 -}
 ringColor : Face -> Score -> Maybe String
 ringColor face score =
-    (targetFor face).spec
+    scoreColors face
         |> List.filter (\ring -> ring.score.value == score.value)
         |> List.head
-        |> Maybe.map .ringColor
+        |> Maybe.map .color
 
 
 elementId : Face -> String
