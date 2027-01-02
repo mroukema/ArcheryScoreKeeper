@@ -94,6 +94,14 @@ module.exports = async (name, run) => {
 
     textOf: (page) => page.innerText("body"),
 
+    // The same with the details of the round, which are closed again.
+    detailsOf: async (page) => {
+      await tools.press(page, "Details");
+      const text = await tools.textOf(page);
+      await tools.press(page, "Details");
+      return text;
+    },
+
     press: async (page, button) => {
       await page.getByRole("button", { name: button, exact: true }).click();
       await page.waitForTimeout(80);
@@ -107,10 +115,11 @@ module.exports = async (name, run) => {
     // From the middle of the target, in its own units.
     tapTarget: async (page, x, y) => {
       const isField = await page.locator("#FieldTarget").count();
-      const box = await page
+      const target = page
         .locator("#FieldTarget,#TenRingTarget,#BearTarget,#SquirrelTarget")
-        .first()
-        .boundingBox();
+        .first();
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
       const scale = box.width / (isField ? 80 : 90);
       await page.mouse.move(
         box.x + box.width / 2 + x * scale,

@@ -1,4 +1,4 @@
-module Round exposing (Kind(..), Record, Spot, allowsArrow, allowsBow, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowProblems, bowsUsed, distanceIsOpen, distinctBows, isComplete, mapBows, new, nextEnd, nextRules, savedEnd, setDistance, setSize, shownArrows, shownBows, sizeIsOpen, spotOf, spots, useBowForAll, useForAll)
+module Round exposing (Kind(..), Record, Spot, allowsArrow, allowsBow, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowProblems, bowsUsed, distanceIsOpen, distinctBows, isComplete, longestName, mapBows, new, nextEnd, nextRules, savedEnd, setDistance, setSize, shownArrows, shownBows, sizeIsOpen, spotOf, spots, useBowForAll, useForAll)
 
 {-| A round that is being shot or was shot, and what its kind allows.
 -}
@@ -21,7 +21,9 @@ app kept the date have no `started`. `updated` tells which copy of a round is
 the latest when importing. `arrow` is for the arrows still to be shot. The
 ones that were shot have their own, so types can be mixed. All are copies, so
 that later changes do not affect the round. With `tracksSingles` the numbers of
-arrows are filled in, if they have them. `bow` is for the end being shot.
+arrows are filled in, if they have them. `bow` and `note` are for the end being shot.
+`name` is empty unless the shooter renamed the round. What it was started as is always
+in `kind`.
 -}
 type alias Record =
     { id : String
@@ -35,6 +37,8 @@ type alias Record =
     , arrow : ArrowType
     , tracksSingles : Bool
     , bow : Maybe Bow.Shot
+    , note : String
+    , name : String
     }
 
 
@@ -45,6 +49,11 @@ format later does not affect it.
 type Kind
     = Free
     | Prescribed Format
+
+
+longestName : Int
+longestName =
+    40
 
 
 mapBows : (Bow.Shot -> Bow.Shot) -> Record -> Record
@@ -76,6 +85,8 @@ new now rules arrow bow kind =
     , arrow = arrow
     , tracksSingles = True
     , bow = bow
+    , note = ""
+    , name = ""
     }
 
 

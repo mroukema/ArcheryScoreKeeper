@@ -69,7 +69,7 @@ backLink url name =
 
 title : String -> Element msg
 title content =
-    paragraph [ Region.heading 1, Font.size 24, Font.bold ] [ text content ]
+    paragraph [ Region.heading 1, Font.size 24, Font.bold, Ui.breakWords ] [ text content ]
 
 
 {-| Rows with a line between them. The name can be empty.

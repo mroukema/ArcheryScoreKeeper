@@ -39,7 +39,7 @@ roundLink zone record =
     Layout.rowLink (Route.roundUrl record.id) <|
         row [ width fill, spacing 12 ]
             [ column [ width fill, spacing 6 ]
-                [ paragraph [ Font.semiBold ] [ text (Words.roundName record) ]
+                [ paragraph [ Font.semiBold, Ui.breakWords ] [ text (Words.roundName record) ]
                 , Ui.muted (Words.startedAt zone record)
                 , case ( record.kind, Round.spots record ) of
                     ( Free, [ spot ] ) ->

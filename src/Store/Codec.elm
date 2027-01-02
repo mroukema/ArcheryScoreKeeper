@@ -43,11 +43,12 @@ import Units
 11. Presets of accessories.
 12. Presets that more than one bow can have.
 13. Weights and spine of types of arrows.
+14. Notes of ends, and names of rounds.
 
 -}
 formatVersion : Int
 formatVersion =
-    13
+    14
 
 
 appName : String
@@ -101,31 +102,39 @@ encodeRecord record =
                 |> List.map (\( index, _ ) -> ( "bow", Encode.int index ))
     in
     Encode.object
-        [ ( "id", Encode.string record.id )
-        , ( "started", Maybe.withDefault Encode.null (Maybe.map encodeTime record.started) )
-        , ( "updated", encodeTime record.updated )
-        , ( "finished", Encode.bool record.finished )
-        , ( "format"
-          , case record.kind of
+        ([ ( "id", Encode.string record.id )
+         , ( "started", Maybe.withDefault Encode.null (Maybe.map encodeTime record.started) )
+         , ( "updated", encodeTime record.updated )
+         , ( "finished", Encode.bool record.finished )
+         , ( "format"
+           , case record.kind of
                 Free ->
                     Encode.null
 
                 Prescribed format ->
                     encodeFormat format
-          )
-        , ( "arrow", ArrowType.encode record.arrow )
-        , ( "tracksSingles", Encode.bool record.tracksSingles )
-        , ( "otherArrows", Encode.list ArrowType.encode others )
-        , ( "bows", Encode.list Bow.encodeShot bows )
-        , ( "ends", Scorecard.encode encodeBow encodeArrow record.scorecard )
-        , ( "currentEnd"
-          , Encode.object
+           )
+         , ( "arrow", ArrowType.encode record.arrow )
+         , ( "tracksSingles", Encode.bool record.tracksSingles )
+         , ( "otherArrows", Encode.list ArrowType.encode others )
+         , ( "bows", Encode.list Bow.encodeShot bows )
+         , ( "ends", Scorecard.encode encodeBow encodeArrow record.scorecard )
+         , ( "currentEnd"
+           , Encode.object
                 (Scorecard.encodeRules record.rules
                     ++ encodeBow record.bow
                     ++ [ ( "positions", Scorecard.encodePlaced encodeArrow record.currentEnd ) ]
+                    ++ Scorecard.encodeNote record.note
                 )
-          )
-        ]
+           )
+         ]
+            ++ (if record.name == "" then
+                    []
+
+                else
+                    [ ( "name", Encode.string record.name ) ]
+               )
+        )
 
 
 encodeCustomFormat : CustomFormat -> Encode.Value
@@ -346,6 +355,21 @@ recordWithArrowsDecoder decodeFormat bows arrow others =
         |> with (Decode.succeed arrow)
         |> with (Decoding.optional "tracksSingles" Decode.bool True)
         |> with (Decode.field "currentEnd" bowDecoder)
+        |> with (Decode.field "currentEnd" Scorecard.noteDecoder)
+        |> with (Decoding.optional "name" nameDecoder "")
+
+
+nameDecoder : Decoder String
+nameDecoder =
+    Decode.string
+        |> Decode.andThen
+            (\name ->
+                if String.length name <= Round.longestName then
+                    Decode.succeed name
+
+                else
+                    Decode.fail "The name is too long"
+            )
 
 
 customArrowDecoder : Decoder CustomArrow
@@ -533,7 +557,7 @@ version1Decoder =
                     (Decode.field "ends" (plainEndsDecoder rules))
                     (Decode.succeed rules)
                     (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
-                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True Nothing)
+                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True Nothing "" "")
             )
 
 
@@ -541,7 +565,7 @@ version1Decoder =
 -}
 plainEndsDecoder : Rules -> Decoder Scorecard
 plainEndsDecoder rules =
-    Decode.list (Decode.map (End rules Nothing) (Scorecard.entriesDecoder (Decode.succeed ArrowType.standard)))
+    Decode.list (Decode.map (\entries -> End rules Nothing entries "") (Scorecard.entriesDecoder (Decode.succeed ArrowType.standard)))
         |> Decode.map Scorecard.fromEnds
 
 
@@ -563,6 +587,8 @@ fromLegacy now json =
             , arrow = ArrowType.standard
             , tracksSingles = True
             , bow = Nothing
+            , note = ""
+            , name = ""
             }
 
         withRules rules =

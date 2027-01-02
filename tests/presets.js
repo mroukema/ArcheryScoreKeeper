@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     tapTarget,
     stored,
@@ -142,7 +143,7 @@ require("./lib")(
       };
     };
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         H()
           .presets.map((x) => x.name)
           .join() == "Full,Bare,Woods" &&
@@ -178,7 +179,10 @@ require("./lib")(
     await press(p, "Start free shoot");
     await p.waitForTimeout(200);
     await end(p);
-    check(/Bow: Hoyt, with Long rod, Ultima\n/.test(await textOf(p)), "round");
+    check(
+      /Bow: Hoyt, with Long rod, Ultima\n/.test(await detailsOf(p)),
+      "round",
+    );
     await press(p, "Change setup");
     await press(p, "Bare");
     check(
@@ -296,7 +300,7 @@ require("./lib")(
     await press(o, "Metric");
     const w = await stored(o);
     check(
-      w.version == 13 &&
+      w.version == 14 &&
         JSON.stringify(withoutEmpty(w.rounds)) == JSON.stringify(v.rounds) &&
         w.bows.every(
           (b, i) =>

@@ -1,4 +1,4 @@
-module Round.Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, bows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapBows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
+module Round.Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, bows, decoder, encode, encodeNote, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapBows, mapSingles, noteDecoder, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
@@ -25,12 +25,14 @@ type alias Scorecard =
     Dict Int End
 
 
-{-| Every end has its own rules and bow, since a free shoot can mix them.
+{-| Every end has its own rules and bow, since a free shoot can mix them. The note can be
+empty. See `Round.Note` for what it can have.
 -}
 type alias End =
     { rules : Rules
     , bow : Maybe Bow.Shot
     , entries : List Entry
+    , note : String
     }
 
 
@@ -44,9 +46,9 @@ type alias Entry =
     }
 
 
-endFromShots : Rules -> Maybe Bow.Shot -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType, single : Maybe Tag } -> End
-endFromShots rules bow shots =
-    End rules bow (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType shot.single) shots)
+endFromShots : Rules -> Maybe Bow.Shot -> String -> List { shot | arrow : ArrowSpec, score : Score, arrowType : ArrowType, single : Maybe Tag } -> End
+endFromShots rules bow note shots =
+    End rules bow (List.map (\shot -> Entry shot.score (Just shot.arrow.pos) shot.arrowType shot.single) shots) (String.trim note)
 
 
 addEnd : End -> Scorecard -> Scorecard
@@ -164,7 +166,23 @@ encode encodeBow encodeArrow scorecard =
 encodeEnd : (Maybe Bow.Shot -> List ( String, Encode.Value )) -> (ArrowType -> List ( String, Encode.Value )) -> End -> Encode.Value
 encodeEnd encodeBow encodeArrow end =
     Encode.object
-        (encodeRules end.rules ++ encodeBow end.bow ++ [ ( "shots", Encode.list (encodeEntry encodeArrow) end.entries ) ])
+        (encodeRules end.rules ++ encodeBow end.bow ++ [ ( "shots", Encode.list (encodeEntry encodeArrow) end.entries ) ] ++ encodeNote end.note)
+
+
+{-| Most ends have none.
+-}
+encodeNote : String -> List ( String, Encode.Value )
+encodeNote note =
+    if note == "" then
+        []
+
+    else
+        [ ( "note", Encode.string note ) ]
+
+
+noteDecoder : Decoder String
+noteDecoder =
+    Decoding.optional "note" Decode.string ""
 
 
 encodeRules : Rules -> List ( String, Encode.Value )
@@ -223,7 +241,7 @@ decoder bowDecoder arrowDecoder =
 
 endDecoder : Decoder (Maybe Bow.Shot) -> Decoder ArrowType -> Decoder End
 endDecoder bowDecoder arrowDecoder =
-    Decode.map3 End rulesDecoder bowDecoder (Decode.field "shots" (entriesDecoder arrowDecoder))
+    Decode.map4 End rulesDecoder bowDecoder (Decode.field "shots" (entriesDecoder arrowDecoder)) noteDecoder
 
 
 rulesDecoder : Decoder Rules

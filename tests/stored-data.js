@@ -35,7 +35,7 @@ require("./lib")(
     await tapTarget(p, 0, 10);
     let s = await stored(p);
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         s.rounds.length == 2 &&
         s.rounds.every((r) => r.format === null),
       "upgraded",
@@ -74,7 +74,7 @@ require("./lib")(
       const a = v2.rounds[0],
         b = n.rounds.find((r) => r.id == a.id);
       check(
-        n.version == 13 &&
+        n.version == 14 &&
           JSON.stringify(a.ends.map((e) => [e.target, e.innerX, e.shots])) ==
             JSON.stringify(b.ends.map((e) => [e.target, e.innerX, e.shots])) &&
           b.format.stages[0].ends == a.format.ends &&
@@ -101,7 +101,7 @@ require("./lib")(
       await importFile(w, fixture("version-3.json"));
       const n = await stored(w);
       check(
-        n.version == 13 &&
+        n.version == 14 &&
           JSON.stringify(n.rounds[0].ends) ==
             JSON.stringify(
               v.rounds[0].ends.map(({ shots, ...e }) => ({
@@ -124,7 +124,7 @@ require("./lib")(
       "x",
       "",
       "[]",
-      '{"app":"ArcheryScoreKeeper","version":13,"rounds":[{}],"formats":[]}',
+      '{"app":"ArcheryScoreKeeper","version":14,"rounds":[{}],"formats":[]}',
     ]) {
       fs.writeFileSync(temp("bd.json"), b);
       await importFile(q, temp("bd.json"));
@@ -132,7 +132,7 @@ require("./lib")(
     }
     fs.writeFileSync(
       temp("bd.json"),
-      '{"app":"ArcheryScoreKeeper","version":14}',
+      '{"app":"ArcheryScoreKeeper","version":15}',
     );
     await importFile(q, temp("bd.json"));
     check(/newer version/.test(await textOf(q)), "newer");

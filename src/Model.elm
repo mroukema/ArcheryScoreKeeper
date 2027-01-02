@@ -1,4 +1,4 @@
-module Model exposing (ArrowDraft, ArrowForms, Draft, Model, Msg(..), OpenRound, Page(..), PartDraft, Question(..), Setup, closeMenuId, currentRound, menuButtonId, nextArrow, nextBow, noArrowForms, numberedTypes, openPage, openRound, quivers, shownEnd)
+module Model exposing (ArrowDraft, ArrowForms, Draft, Model, Msg(..), NoteForm, OpenRound, Page(..), PartDraft, Question(..), Setup, closeMenuId, currentRound, endNoteId, menuButtonId, nextArrow, nextBow, noArrowForms, numberedTypes, openPage, openRound, quivers, refreshRound, savedNoteId, shownEnd)
 
 {-| The state of the app, and everything that can happen to it.
 -}
@@ -55,6 +55,14 @@ type Msg
     | UsedSizeForAll Float
     | Viewed Spot
     | RemovedArrow
+    | ToggledDetails
+    | TypedName (Maybe String)
+    | SavedName
+    | OpenedNote
+    | TypedNote String
+    | ChangedNoteForm (Maybe NoteForm)
+    | SavedNote
+    | AndContinued String Msg
     | ChoseArrowForNext ArrowType
     | ChoseArrow ArrowType
     | PickedArrow ArrowType
@@ -195,8 +203,9 @@ type alias Draft =
     }
 
 
-{-| `rules` and `bow` are those of the end on the target. They can be changed while
-`setup` is there. `viewing` is which arrows to show once all ends are shot.
+{-| `rules`, `bow` and `note` are those of the end on the target. The first two can be
+changed while `setup` is there. `viewing` is which arrows to show once all ends are shot.
+`naming` is a new name as typed.
 -}
 type alias OpenRound =
     { id : String
@@ -206,6 +215,19 @@ type alias OpenRound =
     , editing : Maybe Editing
     , setup : Maybe Setup
     , viewing : Maybe Spot
+    , note : String
+    , showNote : Bool
+    , noteForm : Maybe NoteForm
+    , showDetails : Bool
+    , naming : Maybe String
+    }
+
+
+{-| For the note of a saved end, once it is chosen.
+-}
+type alias NoteForm =
+    { endNumber : Maybe Int
+    , note : String
     }
 
 
@@ -218,13 +240,14 @@ type alias Setup =
 
 
 {-| While a saved end is open on the target, the end that was being shot waits
-in `resume`, with its rules and bow.
+in `resume`, with its rules, bow and note.
 -}
 type alias Editing =
     { endNumber : Int
     , resume : CurrentEnd.Model
     , resumeRules : Rules
     , resumeBow : Maybe Bow.Shot
+    , resumeNote : String
     }
 
 
@@ -250,7 +273,23 @@ openRound store record =
     , editing = Nothing
     , setup = Nothing
     , viewing = Nothing
+    , note = record.note
+    , showNote = False
+    , noteForm = Nothing
+    , showDetails = False
+    , naming = Nothing
     }
+
+
+{-| Ready for the next end, with the forms that do not belong to an end as they were.
+-}
+refreshRound : Store -> Record -> OpenRound -> OpenRound
+refreshRound store record open =
+    let
+        fresh =
+            openRound store record
+    in
+    { fresh | noteForm = open.noteForm, showDetails = open.showDetails, naming = open.naming }
 
 
 {-| The numbered arrows of each type that could be used.
@@ -364,3 +403,13 @@ menuButtonId =
 closeMenuId : String
 closeMenuId =
     "CloseMenu"
+
+
+endNoteId : String
+endNoteId =
+    "EndNote"
+
+
+savedNoteId : String
+savedNoteId =
+    "SavedNote"

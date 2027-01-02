@@ -79,7 +79,7 @@ require("./lib")(
     let s = await stored(p);
     const a = s.arrows[0].arrow;
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         a.spine == "45-50 lb" &&
         JSON.stringify([a.weight, a.tipWeight]) ==
           '[{"amount":350,"unit":"gr"},{"amount":120.5,"unit":"gr"}]',
@@ -193,7 +193,7 @@ require("./lib")(
     const n = await stored(o);
     check(
       old.version == 12 &&
-        n.version == 13 &&
+        n.version == 14 &&
         JSON.stringify(withoutEmpty(n.arrows)) == JSON.stringify(old.arrows) &&
         JSON.stringify(withoutEmpty(n.rounds)) == JSON.stringify(old.rounds) &&
         JSON.stringify(n.singleArrows) == JSON.stringify(old.singleArrows),

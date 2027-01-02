@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     follow,
     tapTarget,
@@ -40,14 +41,14 @@ require("./lib")(
     await p.waitForTimeout(200);
     await press(p, "Change setup");
     check(
-      !(await countButtons(p, "No bow")) && !/Bow:/.test(await textOf(p)),
+      !(await countButtons(p, "No bow")) && !/Bow:/.test(await detailsOf(p)),
       "round without bows",
     );
     await press(p, "Done");
     await end(p);
     let s = await stored(p);
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         s.rounds[0].bows.length == 0 &&
         !("bow" in s.rounds[0].ends[0]) &&
         !("bow" in s.rounds[0].currentEnd),
@@ -141,7 +142,10 @@ require("./lib")(
     await press(p, "Magyar");
     await press(p, "Start free shoot");
     await p.waitForTimeout(200);
-    check(/Bow: Magyar, hungarian, 20 kg/.test(await textOf(p)), "chosen bow");
+    check(
+      /Bow: Magyar, hungarian, 20 kg/.test(await detailsOf(p)),
+      "chosen bow",
+    );
     await end(p);
     check(!/\nMagyar\n/.test(await textOf(p)), "one bow not repeated");
     await press(p, "Change setup");
@@ -150,7 +154,7 @@ require("./lib")(
     await press(p, "Hoyt");
     await press(p, "Done");
     await end(p, 5);
-    let t = await textOf(p);
+    let t = await detailsOf(p);
     check(
       /Bow: Magyar, hungarian, 20 kg\n+Bow: Hoyt, recurve, 38\.5 lb/.test(t) &&
         /\nMagyar\n/.test(t) &&
@@ -295,7 +299,7 @@ require("./lib")(
     await press(p, "Done");
     await end(p, 3);
     await press(p, "Finish round");
-    check(/Bow: Magyar/.test(await textOf(p)), "finished");
+    check(/Bow: Magyar/.test(await detailsOf(p)), "finished");
     s = await stored(p);
     const pr = s.rounds.find((x) => x.format);
     check(
@@ -338,7 +342,7 @@ require("./lib")(
     await press(p, "Hoyt X");
     check(
       /for the whole round/.test(await textOf(p)) &&
-        /Bow: Hoyt X, recurve, 42 lb\n/.test(await textOf(p)),
+        /Bow: Hoyt X, recurve, 42 lb\n/.test(await detailsOf(p)),
       "whole round",
     );
     // category edit and delete
@@ -482,7 +486,7 @@ require("./lib")(
     const v = JSON.parse(fs.readFileSync(fixture("version-9.json"))),
       w = await stored(o);
     check(
-      w.version == 13 &&
+      w.version == 14 &&
         w.rounds.length == v.rounds.length &&
         w.bows.length == 0 &&
         JSON.stringify(w.rounds.map((x) => x.ends)) ==

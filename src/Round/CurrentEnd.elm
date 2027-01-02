@@ -1,4 +1,4 @@
-module Round.CurrentEnd exposing (Model, Msg, Quiver, chooseArrow, chooseSingle, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, singleChoices, singles, subscriptions, update, useForAll, withQuivers)
+module Round.CurrentEnd exposing (Model, Msg, Quiver, chooseArrow, chooseSingle, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, singleChoices, singles, subscriptions, toRemove, update, useForAll, withQuivers)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
@@ -312,28 +312,21 @@ chooseSingle single model =
             model
 
 
-{-| Take away the selected arrow, or the last one if the selected one is still
-to be placed.
+{-| The selected arrow, or the last one if the selected one is still to be placed.
 -}
-removeArrow : Rules -> Model -> Model
-removeArrow rules model =
-    let
-        last =
+toRemove : Model -> Maybe Int
+toRemove model =
+    case selectedArrow model of
+        Just ( index, _ ) ->
+            Just index
+
+        Nothing ->
             List.maximum (Dict.keys model.shots)
 
-        index =
-            case model.selected of
-                Just selected ->
-                    if Dict.member selected model.shots then
-                        Just selected
 
-                    else
-                        last
-
-                Nothing ->
-                    last
-    in
-    case index of
+removeArrow : Rules -> Model -> Model
+removeArrow rules model =
+    case toRemove model of
         Just number ->
             rescore rules { model | shots = Dict.remove number model.shots }
 

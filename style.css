@@ -59,3 +59,6 @@ html .hover-font-accent-strong:hover { color: var(--accent-strong); }
 /* A long name on a button does not make the page wider than a phone. */
 html .wrapping-label { max-width: 100%; }
 html .wrapping-label * { white-space: normal; }
+
+/* Nor does a long word that the user wrote. */
+html .break-words { overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-port module Ports exposing (closeMenu, download, keepUnreadable, leaveMenu, menuChanged, openMenu, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds, saveTheme, themeChanged)
+port module Ports exposing (closeMenu, continueTyping, download, keepUnreadable, leaveMenu, menuChanged, openMenu, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds, saveTheme, themeChanged)
 
 {-| Everything that needs the JavaScript in index.html.
 -}
@@ -64,6 +64,11 @@ port leaveMenu : String -> Cmd msg
 {-| Whether it is open at this step in the history.
 -}
 port menuChanged : (Bool -> msg) -> Sub msg
+
+
+{-| Go to the text field with this id, at the end of its text.
+-}
+port continueTyping : String -> Cmd msg
 
 
 {-| Offer a file to the user.

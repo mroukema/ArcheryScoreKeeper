@@ -167,6 +167,17 @@
             picker.click();
         });
 
+        // Elm shows a new text or field at the next frame.
+        app.ports.continueTyping.subscribe(function (id) {
+            requestAnimationFrame(function () {
+                var field = document.getElementById(id);
+                if (field) {
+                    field.focus();
+                    field.setSelectionRange(field.value.length, field.value.length);
+                }
+            });
+        });
+
         app.ports.replacePage.subscribe(function (page) {
             location.replace(page);
         });

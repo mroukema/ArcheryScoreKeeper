@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     follow,
     tapTarget,
@@ -173,7 +174,7 @@ require("./lib")(
     await follow(p, "Start a new round");
     await press(p, "Start WA 720 Outdoor");
     await p.waitForTimeout(200);
-    t = await textOf(p);
+    t = await detailsOf(p);
     check(/12 ends of 6, maximum 720/.test(t) && /End 1 of 12/.test(t), "720");
   },
 );
