@@ -1,10 +1,11 @@
-module Units exposing (Units(..), all, decoder, describe, distance, encode, length, name, weight)
+module Units exposing (Units(..), all, bowLength, decoder, describe, distance, drawWeight, encode, length, name, weight)
 
 {-| Which units empty fields start with. Every field still has the other unit
 too, as archers use both.
 -}
 
 import ArrowLength
+import Bow
 import Distance
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
@@ -64,15 +65,35 @@ weight units =
         SingleArrow.Grains
 
 
+bowLength : Units -> Bow.Unit
+bowLength units =
+    if units == Metric then
+        Bow.Centimetres
+
+    else
+        Bow.Inches
+
+
+drawWeight : Units -> Bow.Unit
+drawWeight units =
+    if units == Metric then
+        Bow.Kilograms
+
+    else
+        Bow.Pounds
+
+
 describe : Units -> String
 describe units =
     "These are chosen first: "
         ++ Distance.unitName (distance units)
         ++ " for distances, "
         ++ ArrowLength.unitName (length units)
-        ++ " for arrow lengths and "
+        ++ " for lengths of arrows and bows, "
         ++ SingleArrow.unitName (weight units)
-        ++ " for arrow weights. You can always use the other unit."
+        ++ " for arrow weights and "
+        ++ Bow.unitName (drawWeight units)
+        ++ " for draw weights. You can always use the other unit."
 
 
 encode : Units -> Encode.Value

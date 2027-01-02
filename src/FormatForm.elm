@@ -6,7 +6,8 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 import ArrowPart exposing (PartType)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
-import Distance
+import Bow
+import BowRules exposing (BowRules)
 import DistanceField
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
@@ -16,6 +17,7 @@ import Format exposing (Format, Stage)
 import SizeField
 import Target exposing (Rules)
 import Ui
+import Units exposing (Units)
 
 
 {-| One part is `open` to be changed, the others are only summed up.
@@ -25,6 +27,7 @@ type alias Model =
     , parts : List Part
     , open : Int
     , arrows : TypedArrowRules
+    , bows : TypedBowRules
     }
 
 
@@ -37,6 +40,17 @@ type alias TypedArrowRules =
     , tips : List PartType
     , fletchings : List PartType
     , sameAllRound : Bool
+    }
+
+
+{-| The draw weights can be left empty.
+-}
+type alias TypedBowRules =
+    { categories : List PartType
+    , minDrawWeight : String
+    , maxDrawWeight : String
+    , unit : Bow.Unit
+    , forbidden : List PartType
     }
 
 
@@ -60,14 +74,15 @@ type Msg
     | Removed
     | MovedUp
     | ChangedArrowRules TypedArrowRules
+    | ChangedBowRules TypedBowRules
 
 
-blank : Distance.Unit -> Model
-blank usualUnit =
+blank : Units -> Model
+blank units =
     { name = ""
     , parts =
         [ { rules = Target.defaultRules
-          , distance = DistanceField.fromDistance usualUnit Nothing
+          , distance = DistanceField.fromDistance (Units.distance units) Nothing
           , size = ""
           , ends = "10"
           , arrows = "3"
@@ -75,17 +90,18 @@ blank usualUnit =
         ]
     , open = 0
     , arrows = typeArrowRules ArrowRules.any
+    , bows = typeBowRules units BowRules.any
     }
 
 
-fromFormat : Distance.Unit -> Format -> Model
-fromFormat usualUnit format =
+fromFormat : Units -> Format -> Model
+fromFormat units format =
     { name = format.name
     , parts =
         List.map
             (\stage ->
                 { rules = stage.rules
-                , distance = DistanceField.fromDistance usualUnit stage.rules.distance
+                , distance = DistanceField.fromDistance (Units.distance units) stage.rules.distance
                 , size = SizeField.fromSize stage.rules.size
                 , ends = String.fromInt stage.ends
                 , arrows = String.fromInt stage.arrows
@@ -94,6 +110,7 @@ fromFormat usualUnit format =
             format.stages
     , open = 0
     , arrows = typeArrowRules format.arrowRules
+    , bows = typeBowRules units format.bowRules
     }
 
 
@@ -133,6 +150,42 @@ toArrowRules typed =
         |> Result.andThen identity
 
 
+{-| Both draw weights are in the same unit.
+-}
+typeBowRules : Units -> BowRules -> TypedBowRules
+typeBowRules units rules =
+    let
+        typed =
+            Maybe.map (.amount >> String.fromFloat) >> Maybe.withDefault ""
+    in
+    { categories = rules.categories
+    , minDrawWeight = typed rules.minDrawWeight
+    , maxDrawWeight = typed rules.maxDrawWeight
+    , unit =
+        List.filterMap identity [ rules.minDrawWeight, rules.maxDrawWeight ]
+            |> List.head
+            |> Maybe.map .unit
+            |> Maybe.withDefault (Units.drawWeight units)
+    , forbidden = rules.forbidden
+    }
+
+
+toBowRules : TypedBowRules -> Result String BowRules
+toBowRules typed =
+    let
+        check least most =
+            if BowRules.isInOrder least most then
+                Ok (BowRules typed.categories least most typed.forbidden)
+
+            else
+                Err "The lowest draw weight cannot be more than the highest."
+    in
+    Result.map2 check
+        (Bow.parseMeasure Bow.DrawWeight typed.unit typed.minDrawWeight)
+        (Bow.parseMeasure Bow.DrawWeight typed.unit typed.maxDrawWeight)
+        |> Result.andThen identity
+
+
 update : Msg -> Model -> Model
 update msg model =
     let
@@ -151,6 +204,9 @@ update msg model =
 
         ChangedArrowRules arrows ->
             { model | arrows = arrows }
+
+        ChangedBowRules bows ->
+            { model | bows = bows }
 
         Opened index ->
             { model | open = index }
@@ -204,9 +260,9 @@ toFormat model =
         Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt ends ++ ".")
 
     else
-        toArrowRules model.arrows
-            |> Result.mapError (\_ -> "Correct the arrow diameters to save it.")
-            |> Result.map (Format (String.trim model.name) stages)
+        Result.map2 (Format (String.trim model.name) stages)
+            (toArrowRules model.arrows |> Result.mapError (\_ -> "Correct the arrow diameters to save it."))
+            (toBowRules model.bows |> Result.mapError (\_ -> "Correct the draw weights to save it."))
 
 
 changeFace : Target.Face -> Part -> Part
@@ -244,10 +300,11 @@ number most typed =
             )
 
 
-{-| `partTypes` are the types of a part that can be chosen.
+{-| `partTypes` are the types of a part that can be chosen, and `bowTypes` the
+categories of bows and types of accessories.
 -}
-view : (ArrowPart.Part -> List PartType) -> Model -> Element Msg
-view partTypes model =
+view : BowTypes -> (ArrowPart.Part -> List PartType) -> Model -> Element Msg
+view bowTypes partTypes model =
     let
         single =
             List.length model.parts == 1
@@ -273,6 +330,7 @@ view partTypes model =
                 model.parts
             ++ [ Ui.muted "For a mix of targets or distances, add more parts."
                , Ui.button Added "Add another part"
+               , bowRulesCard bowTypes model.bows
                , arrowRulesCard partTypes model.arrows
                , Ui.muted <|
                     case toFormat model of
@@ -283,6 +341,57 @@ view partTypes model =
                             problem
                ]
         )
+
+
+type alias BowTypes =
+    { categories : List PartType
+    , accessories : List PartType
+    }
+
+
+bowRulesCard : BowTypes -> TypedBowRules -> Element Msg
+bowRulesCard { categories, accessories } typed =
+    let
+        weightInput label value change =
+            Input.text (width (px 90) :: Ui.decimalInputStyle)
+                { onChange = change >> ChangedBowRules
+                , text = value
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
+                }
+    in
+    Ui.card [ spacing 20 ]
+        [ column [ width fill, spacing 8 ]
+            [ Ui.heading "Allowed bows"
+            , Ui.muted "All bows are allowed unless you choose something here. You can choose more than one category."
+            ]
+        , column [ width fill, spacing 8 ]
+            [ Ui.option "Category" (Ui.partChoices categories typed.categories (\chosen -> ChangedBowRules { typed | categories = chosen }))
+            , Ui.muted "You can add more categories under Your bows."
+            ]
+        , column [ width fill, spacing 8 ]
+            [ el [ Font.semiBold ] (text "Draw weight")
+            , wrappedRow [ spacing 12 ]
+                [ weightInput "Lowest" typed.minDrawWeight (\value -> { typed | minDrawWeight = value })
+                , weightInput "Highest" typed.maxDrawWeight (\value -> { typed | maxDrawWeight = value })
+                , row [ spacing 8, Element.alignBottom ]
+                    (List.map
+                        (\unit -> Ui.choice (typed.unit == unit) (ChangedBowRules { typed | unit = unit }) (Bow.unitName unit))
+                        (Bow.units Bow.DrawWeight)
+                    )
+                ]
+            , case toBowRules typed of
+                Err problem ->
+                    paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+
+                Ok _ ->
+                    Ui.muted "Leave empty for no limit."
+            ]
+        , column [ width fill, spacing 8 ]
+            [ Ui.option "Accessories that are not allowed" (Ui.partChoices accessories typed.forbidden (\chosen -> ChangedBowRules { typed | forbidden = chosen }))
+            , Ui.muted "You can add more types under Your bows."
+            ]
+        ]
 
 
 arrowRulesCard : (ArrowPart.Part -> List PartType) -> TypedArrowRules -> Element Msg

@@ -1,13 +1,16 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, CustomSingle, Kind(..), Merged, Problem(..), Record, ShotResult, Store, addSingles, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, removeSingle, results, savePart, saveSingle, singlesFor, singlesOf, sizeIsOpen, useForAll)
+module Rounds exposing (Counts, CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPart, CustomSingle, CustomType, Kind(..), Merged, Problem(..), Record, ShotResult, Store, TypeOf(..), accessoryChoices, addSingles, allowsArrow, allowsBow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, bowChoices, bowFor, bowProblems, bowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removeAccessory, removeBow, removePart, removeSingle, removeType, results, saveAccessory, saveBow, savePart, saveSingle, saveType, singlesFor, singlesOf, sizeIsOpen, typesOf, useBowForAll, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
 format.
 -}
 
+import Accessory exposing (Accessory)
 import ArrowPart exposing (Part, PartType)
 import ArrowRules
 import ArrowType exposing (ArrowType, Placed)
+import Bow exposing (Bow)
+import BowRules
 import Decoding
 import Dict exposing (Dict)
 import Format exposing (Format, Stage)
@@ -36,12 +39,17 @@ type alias Store =
     , singles : Dict String CustomSingle
     , showLabels : Bool
     , units : Units
+    , bows : Dict String CustomBow
+    , defaultBow : Maybe String
+    , categories : Dict String CustomType
+    , accessories : Dict String CustomAccessory
+    , accessoryTypes : Dict String CustomType
     }
 
 
 empty : Store
 empty =
-    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed
+    Store Dict.empty Dict.empty Dict.empty Nothing Dict.empty Dict.empty True Units.Mixed Dict.empty Nothing Dict.empty Dict.empty Dict.empty
 
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
@@ -49,7 +57,7 @@ app kept the date have no `started`. `updated` tells which copy of a round is
 the latest when importing. `arrow` is for the arrows still to be shot. The
 ones that were shot have their own, so types can be mixed. All are copies, so
 that later changes do not affect the round. With `tracksSingles` the numbers of
-arrows are filled in, if they have them.
+arrows are filled in, if they have them. `bow` is for the end being shot.
 -}
 type alias Record =
     { id : String
@@ -62,6 +70,7 @@ type alias Record =
     , currentEnd : List Placed
     , arrow : ArrowType
     , tracksSingles : Bool
+    , bow : Maybe Bow.Shot
     }
 
 
@@ -106,6 +115,35 @@ type alias CustomSingle =
     , set : String
     , single : SingleArrow
     }
+
+
+type alias CustomBow =
+    { id : String
+    , updated : Posix
+    , bow : Bow
+    }
+
+
+type alias CustomAccessory =
+    { id : String
+    , updated : Posix
+    , accessory : Accessory
+    }
+
+
+{-| A category of bows or type of accessory that the user added. The id is that of
+the type.
+-}
+type alias CustomType =
+    { id : String
+    , updated : Posix
+    , partType : PartType
+    }
+
+
+type TypeOf
+    = BowCategory
+    | AccessoryType
 
 
 {-| The numbered arrows of a type, in order.
@@ -275,6 +313,250 @@ removePart part partType store =
     { store | parts = Dict.remove (partKey part partType) store.parts }
 
 
+{-| By name.
+-}
+bowChoices : Store -> List CustomBow
+bowChoices store =
+    List.sortBy (.bow >> .name >> String.toLower) (Dict.values store.bows)
+
+
+{-| The copy for a round.
+-}
+bowFor : Store -> Maybe String -> Maybe Bow.Shot
+bowFor store id =
+    let
+        attached bow =
+            accessoryChoices store
+                |> List.filter (\item -> List.member item.id bow.accessories)
+                |> List.map (\item -> Accessory.toShot item.id item.accessory)
+    in
+    Maybe.andThen (\known -> Dict.get known store.bows) id
+        |> Maybe.map (\item -> Bow.toShot item.id (attached item.bow) item.bow)
+
+
+{-| By name.
+-}
+accessoryChoices : Store -> List CustomAccessory
+accessoryChoices store =
+    List.sortBy (.accessory >> .name >> String.toLower) (Dict.values store.accessories)
+
+
+{-| Rounds keep their copy as it is.
+-}
+saveAccessory : CustomAccessory -> Store -> Store
+saveAccessory item store =
+    { store | accessories = Dict.insert item.id item store.accessories }
+
+
+removeAccessory : String -> Store -> Store
+removeAccessory id store =
+    { store | accessories = Dict.remove id store.accessories }
+
+
+{-| Rounds show the new name too. Someone's first bow is most likely the one
+they use.
+-}
+saveBow : CustomBow -> Store -> Store
+saveBow item store =
+    updateBowNames
+        { store
+            | bows = Dict.insert item.id item store.bows
+            , defaultBow =
+                if Dict.isEmpty store.bows then
+                    Just item.id
+
+                else
+                    store.defaultBow
+        }
+
+
+{-| Rounds keep their copy.
+-}
+removeBow : String -> Store -> Store
+removeBow id store =
+    { store
+        | bows = Dict.remove id store.bows
+        , defaultBow =
+            if store.defaultBow == Just id then
+                Nothing
+
+            else
+                store.defaultBow
+    }
+
+
+updateBowNames : Store -> Store
+updateBowNames store =
+    let
+        update bow =
+            case Dict.get bow.id store.bows of
+                Just item ->
+                    { bow | name = item.bow.name }
+
+                Nothing ->
+                    bow
+    in
+    { store | rounds = Dict.map (\_ -> mapBows update) store.rounds }
+
+
+mapBows : (Bow.Shot -> Bow.Shot) -> Record -> Record
+mapBows change record =
+    { record
+        | bow = Maybe.map change record.bow
+        , scorecard = Scorecard.mapBows (Maybe.map change) record.scorecard
+    }
+
+
+{-| The ones of the app, and then the user's own by name.
+-}
+typesOf : TypeOf -> Store -> List PartType
+typesOf what store =
+    let
+        own =
+            List.sortBy (.name >> String.toLower) (List.map .partType (Dict.values (customTypes what store)))
+    in
+    case what of
+        BowCategory ->
+            Bow.builtInCategories ++ own
+
+        AccessoryType ->
+            Accessory.builtInKinds ++ own
+
+
+customTypes : TypeOf -> Store -> Dict String CustomType
+customTypes what store =
+    case what of
+        BowCategory ->
+            store.categories
+
+        AccessoryType ->
+            store.accessoryTypes
+
+
+mapCustomTypes : TypeOf -> (Dict String CustomType -> Dict String CustomType) -> Store -> Store
+mapCustomTypes what change store =
+    case what of
+        BowCategory ->
+            { store | categories = change store.categories }
+
+        AccessoryType ->
+            { store | accessoryTypes = change store.accessoryTypes }
+
+
+{-| Add a type, or change the one that it replaces everywhere it is used.
+-}
+saveType : Posix -> TypeOf -> Maybe PartType -> PartType -> Store -> Store
+saveType now what replaced partType store =
+    let
+        changed =
+            case replaced of
+                Just old ->
+                    replaceType (always now) what old.id partType (removeType what old store)
+
+                Nothing ->
+                    store
+    in
+    -- There are also copies of types that count as this one.
+    updateTypes (always now) what (mapCustomTypes what (Dict.insert partType.id (CustomType partType.id now partType)) changed)
+
+
+{-| What uses the type keeps its copy.
+-}
+removeType : TypeOf -> PartType -> Store -> Store
+removeType what partType =
+    mapCustomTypes what (Dict.remove partType.id)
+
+
+updateTypes : (Posix -> Posix) -> TypeOf -> Store -> Store
+updateTypes touch what store =
+    List.foldl (\{ partType } -> replaceType touch what partType.id partType) store (Dict.values (customTypes what store))
+
+
+{-| What was attached to a bow in a round never changes, so neither do the types
+of accessories there.
+-}
+replaceType : (Posix -> Posix) -> TypeOf -> String -> PartType -> Store -> Store
+replaceType touch what oldId partType store =
+    let
+        replace used =
+            if used.id == oldId then
+                partType
+
+            else
+                used
+
+        replaceId id =
+            if id == oldId then
+                partType.id
+
+            else
+                id
+
+        inType other =
+            { other | countsAs = List.map replaceId other.countsAs }
+
+        inRules rules =
+            case what of
+                BowCategory ->
+                    { rules | categories = List.map replace rules.categories }
+
+                AccessoryType ->
+                    { rules | forbidden = List.map replace rules.forbidden }
+
+        inFormat format =
+            { format | bowRules = inRules format.bowRules }
+
+        changed =
+            mapCustomTypes what
+                (Dict.map (\_ -> changeItem touch (\item -> { item | partType = inType item.partType })))
+                { store | formats = Dict.map (\_ -> changeItem touch (\item -> { item | format = inFormat item.format })) store.formats }
+    in
+    case what of
+        BowCategory ->
+            let
+                inBow bow =
+                    { bow | category = Maybe.map replace bow.category }
+
+                inRecord record =
+                    mapBows inBow
+                        { record
+                            | kind =
+                                case record.kind of
+                                    Free ->
+                                        Free
+
+                                    Prescribed format ->
+                                        Prescribed (inFormat format)
+                        }
+            in
+            { changed
+                | bows = Dict.map (\_ -> changeItem touch (\item -> { item | bow = inBow item.bow })) store.bows
+                , rounds = Dict.map (\_ -> inRecord) store.rounds
+            }
+
+        AccessoryType ->
+            let
+                inAccessory accessory =
+                    { accessory | kind = Maybe.map replace accessory.kind }
+            in
+            { changed | accessories = Dict.map (\_ -> changeItem touch (\item -> { item | accessory = inAccessory item.accessory })) store.accessories }
+
+
+{-| Only what really changed gets a new time.
+-}
+changeItem : (Posix -> Posix) -> ({ a | updated : Posix } -> { a | updated : Posix }) -> { a | updated : Posix } -> { a | updated : Posix }
+changeItem touch inItem item =
+    let
+        changed =
+            inItem item
+    in
+    if changed == item then
+        item
+
+    else
+        { changed | updated = touch item.updated }
+
+
 {-| `touch` gives the new time of the last change for what was changed.
 -}
 replacePart : (Posix -> Posix) -> Part -> String -> PartType -> Store -> Store
@@ -324,22 +606,11 @@ replacePart touch part oldId partType store =
 
             else
                 item
-
-        change inItem item =
-            let
-                changed =
-                    inItem item
-            in
-            if changed == item then
-                item
-
-            else
-                { changed | updated = touch item.updated }
     in
     { store
-        | arrows = Dict.map (\_ -> change (\item -> { item | arrow = inArrow item.arrow })) store.arrows
-        , formats = Dict.map (\_ -> change (\item -> { item | format = inFormat item.format })) store.formats
-        , parts = Dict.map (\_ -> change inPart) store.parts
+        | arrows = Dict.map (\_ -> changeItem touch (\item -> { item | arrow = inArrow item.arrow })) store.arrows
+        , formats = Dict.map (\_ -> changeItem touch (\item -> { item | format = inFormat item.format })) store.formats
+        , parts = Dict.map (\_ -> changeItem touch inPart) store.parts
         , rounds = Dict.map (\_ -> inRecord) store.rounds
     }
 
@@ -362,8 +633,8 @@ arrowChoices store =
 
 {-| The rules are for the first end of a free shoot.
 -}
-new : Posix -> Rules -> ArrowType -> Kind -> Record
-new now rules arrow kind =
+new : Posix -> Rules -> ArrowType -> Maybe Bow.Shot -> Kind -> Record
+new now rules arrow bow kind =
     { id = String.fromInt (Time.posixToMillis now)
     , started = Just now
     , updated = now
@@ -380,6 +651,7 @@ new now rules arrow kind =
     , currentEnd = []
     , arrow = arrow
     , tracksSingles = True
+    , bow = bow
     }
 
 
@@ -412,6 +684,49 @@ arrowProblems kind arrow =
 allowsArrow : Kind -> ArrowType -> Bool
 allowsArrow kind arrow =
     List.isEmpty (arrowProblems kind arrow)
+
+
+{-| Why the bow may not be used, or why there has to be one.
+-}
+bowProblems : Kind -> Maybe Bow.Shot -> List String
+bowProblems kind bow =
+    case kind of
+        Free ->
+            []
+
+        Prescribed { bowRules } ->
+            BowRules.problems bowRules bow
+
+
+allowsBow : Kind -> Maybe Bow.Shot -> Bool
+allowsBow kind bow =
+    List.isEmpty (bowProblems kind bow)
+
+
+{-| The bows of the saved ends, each only once.
+-}
+bowsUsed : Record -> List (Maybe Bow.Shot)
+bowsUsed record =
+    distinctBows (Scorecard.bows record.scorecard)
+
+
+distinctBows : List (Maybe Bow.Shot) -> List (Maybe Bow.Shot)
+distinctBows =
+    List.foldl
+        (\bow found ->
+            if List.member bow found then
+                found
+
+            else
+                bow :: found
+        )
+        []
+        >> List.reverse
+
+
+useBowForAll : Maybe Bow.Shot -> Record -> Record
+useBowForAll bow record =
+    { record | bow = bow, scorecard = Scorecard.mapBows (always bow) record.scorecard }
 
 
 {-| Whether the arrows of a round may be of different types.
@@ -557,6 +872,10 @@ type alias Merged =
     , arrows : Counts
     , parts : Counts
     , singles : Counts
+    , bows : Counts
+    , categories : Counts
+    , accessories : Counts
+    , accessoryTypes : Counts
     }
 
 
@@ -568,8 +887,8 @@ type alias Counts =
 
 
 {-| Add to what is already here. Of anything that is in both, the one changed
-last is kept. Nothing is ever removed. A default arrow that was already chosen
-stays.
+last is kept. Nothing is ever removed. Default arrows and a default bow that were
+already chosen stay.
 -}
 merge : Store -> Store -> Merged
 merge incoming existing =
@@ -589,6 +908,25 @@ merge incoming existing =
         ( singles, singleCounts ) =
             mergeById incoming.singles existing.singles
 
+        ( bows, bowCounts ) =
+            mergeById incoming.bows existing.bows
+
+        ( categories, categoryCounts ) =
+            mergeById incoming.categories existing.categories
+
+        ( accessories, accessoryCounts ) =
+            mergeById incoming.accessories existing.accessories
+
+        ( accessoryTypes, accessoryTypeCounts ) =
+            mergeById incoming.accessoryTypes existing.accessoryTypes
+
+        chosenBow =
+            if existing.defaultBow == Nothing then
+                incoming.defaultBow
+
+            else
+                existing.defaultBow
+
         chosenArrow =
             if existing.defaultArrow == Nothing then
                 incoming.defaultArrow
@@ -597,7 +935,23 @@ merge incoming existing =
                 existing.defaultArrow
     in
     -- Both may have used a different version of the same type.
-    Merged (updateLabels (updateCopies identity (Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units))) roundCounts formatCounts arrowCounts partCounts singleCounts
+    { store =
+        Store rounds formats arrows chosenArrow parts singles existing.showLabels existing.units bows chosenBow categories accessories accessoryTypes
+            |> updateCopies identity
+            |> updateLabels
+            |> updateTypes identity BowCategory
+            |> updateTypes identity AccessoryType
+            |> updateBowNames
+    , rounds = roundCounts
+    , formats = formatCounts
+    , arrows = arrowCounts
+    , parts = partCounts
+    , singles = singleCounts
+    , bows = bowCounts
+    , categories = categoryCounts
+    , accessories = accessoryCounts
+    , accessoryTypes = accessoryTypeCounts
+    }
 
 
 mergeById : Dict String { a | updated : Posix } -> Dict String { a | updated : Posix } -> ( Dict String { a | updated : Posix }, Counts )
@@ -633,11 +987,12 @@ mergeById incoming existing =
 7.  Numbered arrows.
 8.  Colors of numbered arrows, and settings.
 9.  Numbered arrows have only notes, without a description.
+10. Bows and their accessories.
 
 -}
 formatVersion : Int
 formatVersion =
-    9
+    10
 
 
 appName : String
@@ -659,11 +1014,16 @@ encode store =
             , ( "singleArrows", Encode.list encodeCustomSingle (Dict.values store.singles) )
             , ( "showArrowLabels", Encode.bool store.showLabels )
             , ( "units", Units.encode store.units )
+            , ( "bows", Encode.list encodeCustomBow (Dict.values store.bows) )
+            , ( "defaultBow", Maybe.withDefault Encode.null (Maybe.map Encode.string store.defaultBow) )
+            , ( "bowCategories", Encode.list encodeCustomType (Dict.values store.categories) )
+            , ( "accessoryTypes", Encode.list encodeCustomType (Dict.values store.accessoryTypes) )
+            , ( "accessories", Encode.list encodeCustomAccessory (Dict.values store.accessories) )
             ]
 
 
 {-| Shot arrows that are not of the type of the round have its place in
-`otherArrows`.
+`otherArrows`. Ends shot with a bow have its place in `bows`.
 -}
 encodeRecord : Record -> Encode.Value
 encodeRecord record =
@@ -675,6 +1035,14 @@ encodeRecord record =
             List.indexedMap Tuple.pair others
                 |> List.filter (\( _, other ) -> other == arrow)
                 |> List.map (\( index, _ ) -> ( "arrow", Encode.int index ))
+
+        bows =
+            List.filterMap identity (distinctBows (record.bow :: Scorecard.bows record.scorecard))
+
+        encodeBow bow =
+            List.indexedMap Tuple.pair bows
+                |> List.filter (\( _, other ) -> Just other == bow)
+                |> List.map (\( index, _ ) -> ( "bow", Encode.int index ))
     in
     Encode.object
         [ ( "id", Encode.string record.id )
@@ -692,10 +1060,12 @@ encodeRecord record =
         , ( "arrow", ArrowType.encode record.arrow )
         , ( "tracksSingles", Encode.bool record.tracksSingles )
         , ( "otherArrows", Encode.list ArrowType.encode others )
-        , ( "ends", Scorecard.encode encodeArrow record.scorecard )
+        , ( "bows", Encode.list Bow.encodeShot bows )
+        , ( "ends", Scorecard.encode encodeBow encodeArrow record.scorecard )
         , ( "currentEnd"
           , Encode.object
                 (Scorecard.encodeRules record.rules
+                    ++ encodeBow record.bow
                     ++ [ ( "positions", Scorecard.encodePlaced encodeArrow record.currentEnd ) ]
                 )
           )
@@ -717,6 +1087,34 @@ encodeCustomArrow { id, updated, arrow } =
         [ ( "id", Encode.string id )
         , ( "updated", encodeTime updated )
         , ( "arrow", ArrowType.encode arrow )
+        ]
+
+
+encodeCustomBow : CustomBow -> Encode.Value
+encodeCustomBow { id, updated, bow } =
+    Encode.object
+        ([ ( "id", Encode.string id )
+         , ( "updated", encodeTime updated )
+         ]
+            ++ Bow.encode bow
+        )
+
+
+encodeCustomAccessory : CustomAccessory -> Encode.Value
+encodeCustomAccessory { id, updated, accessory } =
+    Encode.object
+        ([ ( "id", Encode.string id )
+         , ( "updated", encodeTime updated )
+         ]
+            ++ Accessory.encode accessory
+        )
+
+
+encodeCustomType : CustomType -> Encode.Value
+encodeCustomType { updated, partType } =
+    Encode.object
+        [ ( "updated", encodeTime updated )
+        , ( "type", ArrowPart.encode partType )
         ]
 
 
@@ -746,6 +1144,7 @@ encodeFormat format =
         [ ( "name", Encode.string format.name )
         , ( "stages", Encode.list encodeStage format.stages )
         , ( "arrowRules", ArrowRules.encode format.arrowRules )
+        , ( "bowRules", BowRules.encode format.bowRules )
         ]
 
 
@@ -805,6 +1204,18 @@ storeDecoder decodeFormat =
         (Decoding.optional "singleArrows" (byId customSingleDecoder) Dict.empty)
         (Decoding.optional "showArrowLabels" Decode.bool True)
         (Decoding.optional "units" Units.decoder Units.Mixed)
+        |> with (Decoding.optional "bows" (byId customBowDecoder) Dict.empty)
+        |> with (Decoding.optional "defaultBow" (Decode.nullable Decode.string) Nothing)
+        |> with (Decoding.optional "bowCategories" (byId (customTypeDecoder "bow category" Bow.builtInCategories)) Dict.empty)
+        |> with (Decoding.optional "accessories" (byId customAccessoryDecoder) Dict.empty)
+        |> with (Decoding.optional "accessoryTypes" (byId (customTypeDecoder "type of accessory" Accessory.builtInKinds)) Dict.empty)
+
+
+{-| For more fields than `Decode.map8` can have.
+-}
+with : Decoder a -> Decoder (a -> b) -> Decoder b
+with =
+    Decode.map2 (|>)
 
 
 versionDecoder : Decoder Int
@@ -828,29 +1239,33 @@ byId decoder =
 
 recordDecoder : Decoder Format -> Decoder Record
 recordDecoder decodeFormat =
-    Decode.map2 Tuple.pair
+    Decode.map3 (recordWithArrowsDecoder decodeFormat)
+        (Decoding.optional "bows" (Decode.list Bow.shotDecoder) [])
         (Decoding.optional "arrow" ArrowType.decoder ArrowType.standard)
         (Decoding.optional "otherArrows" (Decode.list ArrowType.decoder) [])
-        |> Decode.andThen (\( arrow, others ) -> recordWithArrowsDecoder decodeFormat arrow others)
+        |> Decode.andThen identity
 
 
-recordWithArrowsDecoder : Decoder Format -> ArrowType -> List ArrowType -> Decoder Record
-recordWithArrowsDecoder decodeFormat arrow others =
+recordWithArrowsDecoder : Decoder Format -> List Bow.Shot -> ArrowType -> List ArrowType -> Decoder Record
+recordWithArrowsDecoder decodeFormat bows arrow others =
     let
-        otherDecoder =
+        oneOf choices =
             Decode.int
                 |> Decode.andThen
                     (\index ->
-                        case List.drop index others of
-                            other :: _ ->
-                                Decode.succeed other
+                        case ( index >= 0, List.drop index choices ) of
+                            ( True, chosen :: _ ) ->
+                                Decode.succeed chosen
 
-                            [] ->
-                                Decode.fail "Unknown arrow"
+                            _ ->
+                                Decode.fail "Unknown arrow or bow"
                     )
 
         arrowDecoder =
-            Decoding.optional "arrow" otherDecoder arrow
+            Decoding.optional "arrow" (oneOf others) arrow
+
+        bowDecoder =
+            Decoding.optional "bow" (Decode.map Just (oneOf bows)) Nothing
     in
     Decode.map8 Record
         (Decode.field "id" idDecoder)
@@ -858,10 +1273,12 @@ recordWithArrowsDecoder decodeFormat arrow others =
         (Decode.field "updated" timeDecoder)
         (Decode.field "finished" Decode.bool)
         (Decode.field "format" (Decode.map (Maybe.withDefault Free) (Decode.nullable (Decode.map Prescribed decodeFormat))))
-        (Decode.field "ends" (Scorecard.decoder arrowDecoder))
+        (Decode.field "ends" (Scorecard.decoder bowDecoder arrowDecoder))
         (Decode.field "currentEnd" Scorecard.rulesDecoder)
         (Decode.at [ "currentEnd", "positions" ] (Scorecard.placedDecoder arrowDecoder))
-        |> Decode.map2 (\tracks withArrow -> withArrow arrow tracks) (Decoding.optional "tracksSingles" Decode.bool True)
+        |> with (Decode.succeed arrow)
+        |> with (Decoding.optional "tracksSingles" Decode.bool True)
+        |> with (Decode.field "currentEnd" bowDecoder)
 
 
 customArrowDecoder : Decoder CustomArrow
@@ -870,6 +1287,29 @@ customArrowDecoder =
         (Decode.field "id" idDecoder)
         (Decode.field "updated" timeDecoder)
         (Decode.field "arrow" ArrowType.decoder)
+
+
+customBowDecoder : Decoder CustomBow
+customBowDecoder =
+    Decode.map3 CustomBow
+        (Decode.field "id" idDecoder)
+        (Decode.field "updated" timeDecoder)
+        Bow.decoder
+
+
+customAccessoryDecoder : Decoder CustomAccessory
+customAccessoryDecoder =
+    Decode.map3 CustomAccessory
+        (Decode.field "id" idDecoder)
+        (Decode.field "updated" timeDecoder)
+        Accessory.decoder
+
+
+customTypeDecoder : String -> List PartType -> Decoder CustomType
+customTypeDecoder what known =
+    Decode.map2 (\updated partType -> CustomType partType.id updated partType)
+        (Decode.field "updated" timeDecoder)
+        (Decode.field "type" (ArrowPart.typeDecoder what known))
 
 
 customSingleDecoder : Decoder CustomSingle
@@ -902,10 +1342,11 @@ customFormatDecoder decodeFormat =
 
 formatDecoder : Decoder Format
 formatDecoder =
-    Decode.map3 Format
+    Decode.map4 Format
         (Decode.field "name" Decode.string)
         (Decode.field "stages" (Decode.list stageDecoder))
         (Decoding.optional "arrowRules" ArrowRules.decoder ArrowRules.any)
+        (Decoding.optional "bowRules" BowRules.decoder BowRules.any)
         |> Decode.andThen
             (\format ->
                 if Format.endCount format >= 1 && Format.endCount format <= Format.maxEnds then
@@ -965,7 +1406,7 @@ idDecoder =
 -}
 version2FormatDecoder : Decoder Format
 version2FormatDecoder =
-    Decode.map2 (\name stage -> Format name [ stage ] ArrowRules.any)
+    Decode.map2 (\name stage -> Format name [ stage ] ArrowRules.any BowRules.any)
         (Decode.field "name" Decode.string)
         stageDecoder
 
@@ -985,7 +1426,7 @@ version1Decoder =
                     (Decode.field "ends" (plainEndsDecoder rules))
                     (Decode.succeed rules)
                     (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
-                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True)
+                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True Nothing)
             )
 
 
@@ -993,7 +1434,7 @@ version1Decoder =
 -}
 plainEndsDecoder : Rules -> Decoder Scorecard
 plainEndsDecoder rules =
-    Decode.list (Decode.map (End rules) (Scorecard.entriesDecoder (Decode.succeed ArrowType.standard)))
+    Decode.list (Decode.map (End rules Nothing) (Scorecard.entriesDecoder (Decode.succeed ArrowType.standard)))
         |> Decode.map Scorecard.fromEnds
 
 
@@ -1014,6 +1455,7 @@ fromLegacy now json =
             , currentEnd = currentEnd
             , arrow = ArrowType.standard
             , tracksSingles = True
+            , bow = Nothing
             }
 
         withRules rules =

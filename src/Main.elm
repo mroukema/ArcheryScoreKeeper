@@ -1,10 +1,13 @@
 module Main exposing (main)
 
+import Accessory exposing (Accessory)
 import Arrow
 import ArrowLabels
 import ArrowLength
 import ArrowPart exposing (Part, PartType)
 import ArrowType exposing (ArrowType)
+import Bow exposing (Bow)
+import BowsPage
 import Browser
 import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
@@ -23,7 +26,7 @@ import FormatForm
 import Html exposing (Html)
 import NumberedPage
 import Ports
-import Rounds exposing (CustomArrow, CustomFormat, CustomSingle, Kind(..), Record, Store)
+import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomSingle, Kind(..), Record, Store, TypeOf(..))
 import Scorecard exposing (End)
 import SingleArrow exposing (SingleArrow, Tag)
 import SizeField
@@ -73,6 +76,7 @@ init flags =
             , store = Rounds.empty
             , page = Home
             , arrow = Nothing
+            , bow = Nothing
             , confirming = Nothing
             , imported = Nothing
             , unreadable = Nothing
@@ -151,6 +155,20 @@ type Msg
     | CreatedArrow ArrowType Posix
     | DeletedArrow String
     | ChoseDefaultArrow (Maybe String)
+    | ChangedBows BowsPage.Model
+    | SavedBow (Maybe String) Bow
+    | CreatedBow (Maybe String) Bow Posix
+    | DeletedBow String
+    | ChoseDefaultBow String
+    | SavedType TypeOf (Maybe PartType) PartType
+    | CreatedType TypeOf (Maybe PartType) PartType Posix
+    | DeletedType TypeOf PartType
+    | SavedAccessory (Maybe String) Accessory
+    | CreatedAccessory (Maybe String) Accessory Posix
+    | DeletedAccessory String
+    | ChoseBowForNext (Maybe String)
+    | ChoseBow (Maybe String)
+    | UsedBowForAll
     | CurrentEndMsg CurrentEnd.Msg
     | FinishedEnd
     | OpenedEnd Int
@@ -166,7 +184,8 @@ type Msg
     | PickedFile String
 
 
-{-| `arrow` is chosen for the next new round instead of the default. `unreadable` is what was stored, if
+{-| `arrow` and `bow` are chosen for the next new round instead of the defaults.
+That can also be no bow. `unreadable` is what was stored, if
 the app could not read it.
 -}
 type alias Model =
@@ -176,6 +195,7 @@ type alias Model =
     , store : Store
     , page : Page
     , arrow : Maybe ArrowType
+    , bow : Maybe (Maybe String)
     , confirming : Maybe Question
     , imported : Maybe String
     , unreadable : Maybe String
@@ -189,6 +209,7 @@ type Page
     | BuildPage Draft
     | ArrowsPage ArrowForms
     | NumberedPage NumberedPage.Model
+    | BowsPage BowsPage.Model
     | RoundPage OpenRound
 
 
@@ -239,12 +260,13 @@ type alias Draft =
     }
 
 
-{-| `rules` are those of the end on the target. They can be changed while `setup`
-is there. `viewing` is which arrows to show once all ends are shot.
+{-| `rules` and `bow` are those of the end on the target. They can be changed while
+`setup` is there. `viewing` is which arrows to show once all ends are shot.
 -}
 type alias OpenRound =
     { id : String
     , rules : Rules
+    , bow : Maybe Bow.Shot
     , currentEnd : CurrentEnd.Model
     , editing : Maybe Editing
     , setup : Maybe Setup
@@ -270,12 +292,13 @@ type alias Spot =
 
 
 {-| While a saved end is open on the target, the end that was being shot waits
-in `resume`, with its rules.
+in `resume`, with its rules and bow.
 -}
 type alias Editing =
     { endNumber : Int
     , resume : CurrentEnd.Model
     , resumeRules : Rules
+    , resumeBow : Maybe Bow.Shot
     }
 
 
@@ -291,6 +314,7 @@ openRound : Store -> Record -> OpenRound
 openRound store record =
     { id = record.id
     , rules = record.rules
+    , bow = record.bow
     , currentEnd = CurrentEnd.fromPlaced record.rules (quivers store record) record.arrow (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
     , editing = Nothing
     , setup = Nothing
@@ -372,6 +396,11 @@ arrowsUrl =
     "#arrows"
 
 
+bowsUrl : String
+bowsUrl =
+    "#bows"
+
+
 numberedUrl : String -> String
 numberedUrl id =
     arrowsUrl ++ "/" ++ id
@@ -399,17 +428,20 @@ openPage url model =
             else if url == arrowsUrl then
                 ArrowsPage noArrowForms
 
+            else if url == bowsUrl then
+                BowsPage BowsPage.init
+
             else if String.startsWith (numberedUrl "") url then
                 Dict.get (String.dropLeft (String.length (numberedUrl "")) url) model.store.arrows
                     |> Maybe.map (.id >> NumberedPage.init >> NumberedPage)
                     |> Maybe.withDefault (ArrowsPage noArrowForms)
 
             else if url == buildUrl then
-                BuildPage { id = Nothing, form = FormatForm.blank (Units.distance model.store.units) }
+                BuildPage { id = Nothing, form = FormatForm.blank model.store.units }
 
             else if String.startsWith (editUrl "") url then
                 Dict.get (String.dropLeft (String.length (editUrl "")) url) model.store.formats
-                    |> Maybe.map (\{ id, format } -> BuildPage { id = Just id, form = FormatForm.fromFormat (Units.distance model.store.units) format })
+                    |> Maybe.map (\{ id, format } -> BuildPage { id = Just id, form = FormatForm.fromFormat model.store.units format })
                     |> Maybe.withDefault Home
 
             else if String.startsWith roundPrefix url then
@@ -420,7 +452,7 @@ openPage url model =
             else
                 Home
     in
-    { model | page = page, confirming = Nothing, imported = Nothing, arrow = Nothing }
+    { model | page = page, confirming = Nothing, imported = Nothing, arrow = Nothing, bow = Nothing }
 
 
 
@@ -476,10 +508,10 @@ update msg model =
 
         CreatedRound kind now ->
             -- A double tap should not start two rounds.
-            if model.page == NewRound && Rounds.allowsArrow kind (nextArrow model) then
+            if model.page == NewRound && Rounds.allowsArrow kind (nextArrow model) && Rounds.allowsBow kind (nextBow model) then
                 let
                     record =
-                        Rounds.new now (lastFreeRules model.store) (nextArrow model) kind
+                        Rounds.new now (lastFreeRules model.store) (nextArrow model) (nextBow model) kind
 
                     ( saved, cmd ) =
                         saveRecord record { model | now = now }
@@ -851,6 +883,116 @@ update msg model =
             in
             saveStore { store | defaultArrow = id } model
 
+        ChangedBows page ->
+            ( changeBows (always page) model, Cmd.none )
+
+        SavedBow id bow ->
+            ( model, Task.perform (CreatedBow id bow) Time.now )
+
+        CreatedBow maybeId bow now ->
+            case model.page of
+                BowsPage page ->
+                    if page.draft == Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        let
+                            id =
+                                Maybe.withDefault (String.fromInt (Time.posixToMillis now)) maybeId
+                        in
+                        saveStore (Rounds.saveBow (CustomBow id now bow) model.store) { model | page = BowsPage BowsPage.init }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedBow id ->
+            saveStore (Rounds.removeBow id model.store) { model | page = BowsPage BowsPage.init }
+
+        ChoseDefaultBow id ->
+            let
+                store =
+                    model.store
+            in
+            saveStore { store | defaultBow = Just id } model
+
+        SavedType what replaced partType ->
+            ( model, Task.perform (CreatedType what replaced partType) Time.now )
+
+        CreatedType what replaced partType now ->
+            let
+                -- It is most likely for the bow or accessory being added.
+                choose page =
+                    case what of
+                        BowCategory ->
+                            { page | draft = Maybe.map (\draft -> { draft | category = Just partType }) page.draft }
+
+                        AccessoryType ->
+                            { page | accessory = Maybe.map (\draft -> { draft | accessory = withKind draft.accessory }) page.accessory }
+
+                withKind accessory =
+                    { accessory | kind = Just partType }
+            in
+            saveStore (Rounds.saveType now what replaced partType model.store)
+                (changeBows (choose >> (\page -> { page | typeDraft = Nothing, deleting = False })) model)
+
+        DeletedType what partType ->
+            saveStore (Rounds.removeType what partType model.store) { model | page = BowsPage BowsPage.init }
+
+        SavedAccessory id accessory ->
+            ( model, Task.perform (CreatedAccessory id accessory) Time.now )
+
+        CreatedAccessory maybeId accessory now ->
+            case model.page of
+                BowsPage page ->
+                    if page.accessory == Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        let
+                            id =
+                                Maybe.withDefault (String.fromInt (Time.posixToMillis now)) maybeId
+
+                            -- It is most likely for the bow being added or changed.
+                            attach draft =
+                                { draft | accessories = draft.accessories ++ [ id ] }
+                        in
+                        saveStore (Rounds.saveAccessory (CustomAccessory id now accessory) model.store)
+                            { model | page = BowsPage { page | draft = Maybe.map attach page.draft, accessory = Nothing, deleting = False } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeletedAccessory id ->
+            saveStore (Rounds.removeAccessory id model.store) { model | page = BowsPage BowsPage.init }
+
+        ChoseBowForNext id ->
+            ( { model | bow = Just id }, Cmd.none )
+
+        ChoseBow id ->
+            withRound model <|
+                \open record ->
+                    let
+                        bow =
+                            Rounds.bowFor model.store id
+                    in
+                    if record.finished || not (Rounds.allowsBow record.kind bow) then
+                        ( model, Cmd.none )
+
+                    else if record.kind == Free || (open.editing == Nothing && Maybe.map .id bow == Maybe.map .id record.bow) then
+                        -- The same bow can have other accessories from now on.
+                        saveCurrentEnd { open | bow = bow } record model
+
+                    else if open.editing == Nothing then
+                        saveRecord (Rounds.useBowForAll bow record) { model | page = RoundPage { open | bow = bow } }
+
+                    else
+                        ( model, Cmd.none )
+
+        UsedBowForAll ->
+            withRound model <|
+                \open record ->
+                    saveRecord (Rounds.useBowForAll open.bow record) model
+
         RemovedArrow ->
             withRound model <|
                 \open record ->
@@ -872,16 +1014,16 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( CurrentEnd.finished open.currentEnd, open.editing ) of
-                        ( Just shots, Just { endNumber, resume, resumeRules } ) ->
+                        ( Just shots, Just { endNumber, resume, resumeRules, resumeBow } ) ->
                             saveRecord
-                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules shots) record.scorecard }
-                                { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing, setup = Nothing } }
+                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules open.bow shots) record.scorecard }
+                                { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, currentEnd = resume, editing = Nothing, setup = Nothing } }
 
                         ( Just shots, Nothing ) ->
                             let
                                 added =
                                     { record
-                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules shots) record.scorecard
+                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules open.bow shots) record.scorecard
                                         , rules = Rounds.nextRules record.kind (nextEnd record + 1) open.rules
                                         , currentEnd = []
                                     }
@@ -895,15 +1037,16 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( savedEnd endNumber record, open.editing ) of
-                        ( Just ( rules, placed ), Nothing ) ->
+                        ( Just ( { rules, bow }, placed ), Nothing ) ->
                             ( { model
                                 | confirming = Nothing
                                 , page =
                                     RoundPage
                                         { open
                                             | rules = rules
+                                            , bow = bow
                                             , currentEnd = CurrentEnd.fromPlaced rules (quivers model.store record) record.arrow (Rounds.arrowLimit record.kind endNumber) placed
-                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules }
+                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules, resumeBow = open.bow }
                                             , setup = Nothing
                                         }
                               }
@@ -917,8 +1060,8 @@ update msg model =
             withRound model <|
                 \open _ ->
                     case open.editing of
-                        Just { resume, resumeRules } ->
-                            ( { model | page = RoundPage { open | rules = resumeRules, currentEnd = resume, editing = Nothing, setup = Nothing } }, Cmd.none )
+                        Just { resume, resumeRules, resumeBow } ->
+                            ( { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, currentEnd = resume, editing = Nothing, setup = Nothing } }, Cmd.none )
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -1004,11 +1147,12 @@ withRound model change =
             ( model, Cmd.none )
 
 
-{-| The rules and arrows of a saved end, if it can be changed.
+{-| A saved end and where its arrows are, if it can be changed.
 -}
+savedEnd : Int -> Record -> Maybe ( End, List ArrowType.Placed )
 savedEnd endNumber record =
     Dict.get endNumber record.scorecard
-        |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.placed end))
+        |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end) (Scorecard.placed end))
 
 
 openArrowDraft : Model -> Maybe ArrowDraft
@@ -1019,6 +1163,21 @@ openArrowDraft model =
 
         _ ->
             Nothing
+
+
+changeBows : (BowsPage.Model -> BowsPage.Model) -> Model -> Model
+changeBows change model =
+    case model.page of
+        BowsPage page ->
+            { model | page = BowsPage (change page) }
+
+        _ ->
+            model
+
+
+nextBow : Model -> Maybe Bow.Shot
+nextBow model =
+    Rounds.bowFor model.store (Maybe.withDefault model.store.defaultBow model.bow)
 
 
 {-| For the round that is about to start.
@@ -1094,7 +1253,7 @@ describeImport merged =
                 [ ( added, "added" ), ( updated, "updated" ), ( unchanged, "already here" ) ]
 
         parts =
-            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles
+            describe "round" merged.rounds ++ describe "prescribed round" merged.formats ++ describe "arrow type" merged.arrows ++ describe "arrow part" merged.parts ++ describe "numbered arrow" merged.singles ++ describe "bow" merged.bows ++ describe "bow category" merged.categories ++ describe "accessory" merged.accessories ++ describe "accessory type" merged.accessoryTypes
     in
     if List.isEmpty parts then
         "There is nothing in that file."
@@ -1114,7 +1273,7 @@ saveCurrentEnd : OpenRound -> Record -> Model -> ( Model, Cmd Msg )
 saveCurrentEnd open record model =
     let
         changed =
-            { record | rules = open.rules, currentEnd = CurrentEnd.placed open.currentEnd, arrow = open.currentEnd.next }
+            { record | rules = open.rules, bow = open.bow, currentEnd = CurrentEnd.placed open.currentEnd, arrow = open.currentEnd.next }
 
         shown =
             { model | page = RoundPage open }
@@ -1217,6 +1376,9 @@ view model =
                     ( NumberedPage page, _ ) ->
                         numberedPage model page
 
+                    ( BowsPage page, _ ) ->
+                        bowsPage model page
+
                     _ ->
                         homePage model
 
@@ -1291,6 +1453,25 @@ homePage model =
                     , Ui.muted ("Default: " ++ ArrowType.toString (Rounds.defaultArrow model.store))
                     ]
                 , arrowsLink
+                ]
+            ]
+        , Ui.card []
+            [ row [ width fill, spacing 12 ]
+                [ column [ width fill, spacing 6 ]
+                    [ Ui.heading "Your bows"
+                    , Ui.muted <|
+                        case Rounds.bowFor model.store model.store.defaultBow of
+                            Just bow ->
+                                "Default: " ++ Bow.toString bow
+
+                            Nothing ->
+                                if Dict.isEmpty model.store.bows then
+                                    "Keep track of which bow you shoot with"
+
+                                else
+                                    plural (Dict.size model.store.bows) "bow"
+                    ]
+                , bowsLink
                 ]
             ]
         , settingsCard model.store
@@ -1406,6 +1587,99 @@ arrowsLink : Element Msg
 arrowsLink =
     link [ alignRight, padding 12, Font.color Ui.colors.accent, Region.description "Manage your arrows" ]
         { url = arrowsUrl, label = text "Manage" }
+
+
+bowsLink : Element Msg
+bowsLink =
+    link [ alignRight, padding 12, Font.color Ui.colors.accent, Region.description "Manage your bows" ]
+        { url = bowsUrl, label = text "Manage" }
+
+
+bowsPage : Model -> BowsPage.Model -> Element Msg
+bowsPage model page =
+    narrowPage
+        ([ backLink "#" "Home"
+         , title "Your bows"
+         , saveWarning model
+         ]
+            ++ BowsPage.view
+                { changed = ChangedBows
+                , saved = SavedBow
+                , deleted = DeletedBow
+                , choseDefault = ChoseDefaultBow
+                , savedType = SavedType
+                , deletedType = DeletedType
+                , savedAccessory = SavedAccessory
+                , deletedAccessory = DeletedAccessory
+                }
+                model.store
+                page
+        )
+
+
+{-| If the bow in use was deleted since, or is not in the choices for another
+reason, it can still be used. If it was only changed, the change has to be asked
+for, since a round shows the bow as it was.
+-}
+bowOption : List (Maybe Bow.Shot) -> (Maybe String -> Msg) -> Maybe Bow.Shot -> Element Msg
+bowOption known toMsg used =
+    column [ width fill, spacing 8 ]
+        [ Ui.option "Bow"
+            (List.map
+                (\bow ->
+                    if Maybe.map .id bow == Maybe.map .id used then
+                        Ui.choice True NoOp (bowName bow)
+
+                    else
+                        Ui.choice False (toMsg (Maybe.map .id bow)) (bowName bow)
+                )
+                known
+            )
+        , case used of
+            Just bow ->
+                if List.member used known then
+                    none
+
+                else if List.any (\other -> Maybe.map .id other == Just bow.id) known then
+                    column [ width fill, spacing 8 ]
+                        [ Ui.muted ("You changed " ++ bow.name ++ " since. This still uses " ++ Bow.toFullString bow ++ ".")
+                        , Ui.button (toMsg (Just bow.id)) ("Use " ++ bow.name ++ " as it is now")
+                        ]
+
+                else
+                    Ui.muted ("This uses " ++ Bow.toFullString bow ++ ", as it was before you changed or deleted it.")
+
+            Nothing ->
+                none
+        ]
+
+
+bowName : Maybe Bow.Shot -> String
+bowName =
+    Maybe.map .name >> Maybe.withDefault "No bow"
+
+
+{-| The name is not enough if the bow was changed during the round.
+-}
+bowNameAmong : List (Maybe Bow.Shot) -> Maybe Bow.Shot -> String
+bowNameAmong others used =
+    case used of
+        Just bow ->
+            if List.any (\other -> other /= used && Maybe.map .id other == Just bow.id) others then
+                Bow.toFullString bow
+
+            else
+                bow.name
+
+        Nothing ->
+            bowName used
+
+
+{-| All bows, and the choice to not use one.
+-}
+allBows : Store -> List (Maybe Bow.Shot)
+allBows store =
+    List.map (\{ id } -> Rounds.bowFor store (Just id)) (Rounds.bowChoices store) ++ [ Nothing ]
 
 
 {-| To set up arrows and choose the default.
@@ -1761,9 +2035,17 @@ newRoundPage model =
             [ arrowOption (Rounds.arrowChoices model.store) ChoseArrowForNext (nextArrow model)
             , arrowsLink
             ]
+        , if Dict.isEmpty model.store.bows then
+            none
+
+          else
+            Ui.card []
+                [ bowOption (allBows model.store) ChoseBowForNext (nextBow model)
+                , bowsLink
+                ]
         , Ui.card []
             [ Ui.heading "Free shoot"
-            , Ui.muted "Any number of ends, with as many arrows as you like. You can change the target, its size and the distance between ends."
+            , Ui.muted "Any number of ends, with as many arrows as you like. You can change the target, its size, the distance and the bow between ends."
             , Ui.primaryButton (StartedRound Free) "Start free shoot"
             ]
         , Ui.card [ padding 0, spacing 0, Element.clip ]
@@ -1776,26 +2058,32 @@ newRoundPage model =
                     none
                 , Ui.linkButton buildUrl "Create a prescribed round"
                 ]
-                :: List.map (\{ id, format } -> formatRow (nextArrow model) (Just id) format) custom
+                :: List.map (\{ id, format } -> formatRow (nextArrow model) (nextBow model) (Just id) format) custom
             )
         , Ui.card [ padding 0, spacing 0, Element.clip ]
             (el [ padding 12 ] (Ui.heading "Ready-made rounds")
-                :: List.map (formatRow (nextArrow model) Nothing) Format.builtIn
+                :: List.map (formatRow (nextArrow model) (nextBow model) Nothing) Format.builtIn
             )
         ]
 
 
 {-| The user's own have an id, and can be changed. It can only be started with
-arrows it allows.
+a bow and arrows it allows.
 -}
-formatRow : ArrowType -> Maybe String -> Format -> Element Msg
-formatRow arrow customId format =
+formatRow : ArrowType -> Maybe Bow.Shot -> Maybe String -> Format -> Element Msg
+formatRow arrow bow customId format =
     let
         problems =
             Rounds.arrowProblems (Prescribed format) arrow
 
+        bowProblems =
+            Rounds.bowProblems (Prescribed format) bow
+
+        problem content =
+            paragraph [ Font.size 14, Font.color Ui.colors.danger ] [ text content ]
+
         allowed =
-            List.isEmpty problems
+            List.isEmpty problems && List.isEmpty bowProblems
     in
     row
         [ width fill
@@ -1807,12 +2095,21 @@ formatRow arrow customId format =
         [ column [ width fill, spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text format.name ]
             , Ui.muted (Format.describe format)
-            , if allowed then
+            , if List.isEmpty problems then
                 none
 
               else
-                paragraph [ Font.size 14, Font.color Ui.colors.danger ]
-                    [ text ("Not with " ++ ArrowType.toString arrow ++ ": " ++ String.join ", " problems ++ ". Choose other arrows above.") ]
+                problem ("Not with " ++ ArrowType.toString arrow ++ ": " ++ String.join ", " problems ++ ". Choose other arrows above.")
+            , if List.isEmpty bowProblems then
+                none
+
+              else
+                case bow of
+                    Just used ->
+                        problem ("Not with " ++ Bow.toString used ++ ": " ++ String.join ", " bowProblems ++ ". Choose another bow above, or change this one.")
+
+                    Nothing ->
+                        problem "Choose the bow you shoot it with first. You can add yours under Your bows on the home page."
             ]
         , case customId of
             Just id ->
@@ -1839,7 +2136,7 @@ buildPage model draft =
 
             else
                 "Edit prescribed round"
-        , Element.map FormMsg (FormatForm.view (Rounds.partTypes model.store) draft.form)
+        , Element.map FormMsg (FormatForm.view { categories = Rounds.typesOf BowCategory model.store, accessories = Rounds.typesOf AccessoryType model.store } (Rounds.partTypes model.store) draft.form)
         , case FormatForm.toFormat draft.form of
             Ok format ->
                 Ui.primaryButton (SavedFormat format) "Save prescribed round"
@@ -1916,6 +2213,12 @@ roundPage screen model open record =
                                 Free ->
                                     ""
                            )
+                , case List.filterMap identity (shownBows done record) of
+                    [] ->
+                        none
+
+                    bows ->
+                        column [ width fill, spacing 4 ] (List.map (\bow -> Ui.muted ("Bow: " ++ Bow.toFullString bow)) bows)
                 ]
 
         target =
@@ -1941,6 +2244,7 @@ roundPage screen model open record =
             Rounds.distanceIsOpen record.kind (shownEnd open record)
                 || Rounds.sizeIsOpen record.kind (shownEnd open record)
                 || (Rounds.arrowsAreOpen record && open.editing == Nothing)
+                || bowIsOpen model.store open record
 
         aboveTarget =
             el [ width fill, paddingXY 12 0 ] <|
@@ -2022,6 +2326,16 @@ roundPage screen model open record =
             , el [ centerX ] target
             , column [ width (fill |> maximum 560), centerX, paddingXY 12 0, spacing 12 ] panel
             ]
+
+
+{-| A prescribed round is shot with one bow. In a free shoot each end can have its
+own. There is nothing to choose without bows.
+-}
+bowIsOpen : Store -> OpenRound -> Record -> Bool
+bowIsOpen store open record =
+    not record.finished
+        && (open.editing == Nothing || record.kind == Free)
+        && not (Dict.isEmpty store.bows && open.bow == Nothing)
 
 
 noSize : Face -> String
@@ -2124,6 +2438,27 @@ setupCard store open record typed =
 
           else
             none
+        , if bowIsOpen store open record then
+            column [ width fill, spacing 8 ]
+                [ bowOption (List.filter (Rounds.allowsBow record.kind) (allBows store)) ChoseBow open.bow
+                , Ui.muted <|
+                    if record.kind /= Free then
+                        "A prescribed round is shot with one bow, so another bow is for the whole round. Changes to the same bow are for the current end and the ones after it."
+
+                    else if open.editing == Nothing then
+                        "This is used for the current end and the ones after it."
+
+                    else
+                        "This is used only for the end you are editing."
+                , if open.editing == Nothing && List.any ((/=) open.bow) (Rounds.bowsUsed record) then
+                    Ui.button UsedBowForAll ("Use " ++ String.replace "No bow" "no bow" (bowName open.bow) ++ " for earlier ends too")
+
+                  else
+                    none
+                ]
+
+          else
+            none
         , if open.editing == Nothing && not (List.isEmpty (numberedTypes store record)) then
             column [ width fill, spacing 12 ]
                 [ Ui.option "Arrow numbers"
@@ -2201,6 +2536,21 @@ shownArrows done record =
 
         else
             used
+
+
+{-| The bows of the round, with the one for the next end unless the round is done.
+-}
+shownBows : Bool -> Record -> List (Maybe Bow.Shot)
+shownBows done record =
+    let
+        used =
+            Rounds.bowsUsed record
+    in
+    if done || List.member record.bow used then
+        used
+
+    else
+        used ++ [ record.bow ]
 
 
 {-| How many arrows there are of each type.
@@ -2411,6 +2761,7 @@ scorecardCard screen open record =
         mixed =
             { spots = List.length (spots record) > 1
             , arrows = List.length (Rounds.arrowsUsed { record | currentEnd = [] }) > 1
+            , bows = Rounds.bowsUsed record
             }
 
         canEdit =
@@ -2482,10 +2833,10 @@ endColumns attributes { number, scores, sum, running } =
 
 
 {-| Tapping an end opens it on the target, if it was saved with positions and no
-other end is open. In a round with `mixed` targets, distances or arrows each end tells
+other end is open. In a round with `mixed` targets, distances, arrows or bows each end tells
 its own.
 -}
-endRow : Screen -> OpenRound -> { spots : Bool, arrows : Bool } -> Bool -> Int -> End -> Int -> Element Msg
+endRow : Screen -> OpenRound -> { spots : Bool, arrows : Bool, bows : List (Maybe Bow.Shot) } -> Bool -> Int -> End -> Int -> Element Msg
 endRow screen open mixed canEdit endNumber end running =
     let
         isOpen =
@@ -2525,6 +2876,11 @@ endRow screen open mixed canEdit endNumber end running =
                             none
                         , if mixed.arrows then
                             Ui.muted (countArrows (List.map .arrow end.entries))
+
+                          else
+                            none
+                        , if List.length mixed.bows > 1 then
+                            Ui.muted (bowNameAmong mixed.bows end.bow)
 
                           else
                             none
@@ -2671,12 +3027,14 @@ plural : Int -> String -> String
 plural count noun =
     String.fromInt count
         ++ " "
-        ++ noun
         ++ (if count == 1 then
-                ""
+                noun
+
+            else if String.endsWith "ory" noun then
+                String.dropRight 1 noun ++ "ies"
 
             else
-                "s"
+                noun ++ "s"
            )
 
 

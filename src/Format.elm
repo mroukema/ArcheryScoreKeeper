@@ -5,6 +5,7 @@ from which distances.
 -}
 
 import ArrowRules exposing (ArrowRules)
+import BowRules exposing (BowRules)
 import Distance exposing (Distance, Unit(..))
 import Target exposing (Face(..), Rules)
 
@@ -15,6 +16,7 @@ type alias Format =
     { name : String
     , stages : List Stage
     , arrowRules : ArrowRules
+    , bowRules : BowRules
     }
 
 
@@ -44,7 +46,7 @@ builtIn : List Format
 builtIn =
     let
         free name stages =
-            Format name stages ArrowRules.any
+            Format name stages ArrowRules.any BowRules.any
 
         on face distance =
             { face = face, innerX = False, distance = distance, size = Target.usualSize face }
@@ -127,7 +129,8 @@ describe format =
     let
         end =
             ("maximum " ++ String.fromInt (maxScore format))
-                :: ArrowRules.describe format.arrowRules
+                :: BowRules.describe format.bowRules
+                ++ ArrowRules.describe format.arrowRules
     in
     String.join ", " <|
         case format.stages of
