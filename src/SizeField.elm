@@ -57,7 +57,7 @@ view toMsg hint face typed =
             )
         , case toSize typed of
             Err problem ->
-                el [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] (text problem)
+                el [ Font.size 14, Ui.font Ui.Danger, Region.announce ] (text problem)
 
             Ok _ ->
                 Ui.muted hint

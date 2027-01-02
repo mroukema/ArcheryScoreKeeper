@@ -1,4 +1,4 @@
-port module Ports exposing (download, keepUnreadable, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds)
+port module Ports exposing (download, keepUnreadable, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds, saveTheme, themeChanged)
 
 {-| Everything that needs the JavaScript in index.html.
 -}
@@ -17,6 +17,16 @@ port saveFailed : (() -> msg) -> Sub msg
 {-| Another tab stored different rounds.
 -}
 port roundsChanged : (String -> msg) -> Sub msg
+
+
+{-| Show and store whether the app is light or dark.
+-}
+port saveTheme : String -> Cmd msg
+
+
+{-| Another tab chose a different one.
+-}
+port themeChanged : (String -> msg) -> Sub msg
 
 
 {-| Set aside stored rounds that could not be read, so that saving does not

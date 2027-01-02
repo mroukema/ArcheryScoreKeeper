@@ -357,7 +357,7 @@ bowRulesCard { categories, accessories } typed =
                 { onChange = change >> ChangedBowRules
                 , text = value
                 , placeholder = Nothing
-                , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
+                , label = Input.labelAbove [ Font.size 14, Ui.font Ui.Muted ] (text label)
                 }
     in
     Ui.card [ spacing 20 ]
@@ -382,7 +382,7 @@ bowRulesCard { categories, accessories } typed =
                 ]
             , case toBowRules typed of
                 Err problem ->
-                    paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+                    paragraph [ Font.size 14, Ui.font Ui.Danger, Region.announce ] [ text problem ]
 
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
@@ -402,7 +402,7 @@ arrowRulesCard partTypes typed =
                 { onChange = change >> ChangedArrowRules
                 , text = value
                 , placeholder = Nothing
-                , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
+                , label = Input.labelAbove [ Font.size 14, Ui.font Ui.Muted ] (text label)
                 }
 
         -- Any number of them can be chosen.
@@ -429,7 +429,7 @@ arrowRulesCard partTypes typed =
                 ]
             , case toArrowRules typed of
                 Err problem ->
-                    paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+                    paragraph [ Font.size 14, Ui.font Ui.Danger, Region.announce ] [ text problem ]
 
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
@@ -459,7 +459,7 @@ closedPartCard index part =
                         Ui.muted (Target.describe stage.rules ++ ", " ++ Format.arrowsPerEnd stage)
 
                     Nothing ->
-                        paragraph [ Font.size 14, Font.color Ui.colors.danger ] [ text "Some numbers need correcting" ]
+                        paragraph [ Font.size 14, Ui.font Ui.Danger ] [ text "Some numbers need correcting" ]
                 ]
             , el [ alignRight ] (Ui.labelledButton ("Change " ++ partName index) (Opened index) "Change")
             ]
@@ -530,7 +530,7 @@ numberInput label most toMsg typed =
             , Ui.labelledButton ("More: " ++ label) (step 1) "+"
             ]
         , if value == Nothing then
-            el [ Font.size 14, Font.color Ui.colors.danger, Region.announce ]
+            el [ Font.size 14, Ui.font Ui.Danger, Region.announce ]
                 (text ("From 1 to " ++ String.fromInt most))
 
           else

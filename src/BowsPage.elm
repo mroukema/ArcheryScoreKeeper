@@ -211,7 +211,7 @@ bowRow messages store canSwap { id, bow } =
         , padding 12
         , spacing 8
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-        , Border.color Ui.colors.line
+        , Ui.border Ui.Line
         ]
         [ column [ width (minimum 170 fill), spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text bow.name ]
@@ -261,7 +261,7 @@ form messages store model draft =
                     )
                 , case parse quantity typed of
                     Err problem ->
-                        paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+                        paragraph [ Font.size 14, Ui.font Ui.Danger, Region.announce ] [ text problem ]
 
                     Ok _ ->
                         none
@@ -510,7 +510,7 @@ accessoriesCard messages store =
                 , padding 12
                 , spacing 8
                 , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-                , Border.color Ui.colors.line
+                , Ui.border Ui.Line
                 ]
                 [ column [ width fill, spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text accessory.name ]
@@ -626,7 +626,7 @@ typesCard messages store =
                 , padding 12
                 , spacing 8
                 , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-                , Border.color Ui.colors.line
+                , Ui.border Ui.Line
                 ]
                 [ column [ width fill, spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text partType.name ]
