@@ -1,4 +1,4 @@
-module Ui exposing (button, card, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (button, card, chipButton, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
@@ -232,6 +232,24 @@ numberInputStyle =
 
 
 -- Scores
+
+
+{-| Around a score chip, to select its arrow.
+-}
+chipButton : { selected : Bool, description : String, onPress : msg } -> Element msg -> Element msg
+chipButton { selected, description, onPress } chip =
+    Input.button
+        [ Border.rounded 23
+        , Border.width 3
+        , Border.color <|
+            if selected then
+                colors.accent
+
+            else
+                Element.rgba 0 0 0 0
+        , Region.description description
+        ]
+        { onPress = Just onPress, label = chip }
 
 
 {-| A score in the color of its ring on the target, or an empty place for an

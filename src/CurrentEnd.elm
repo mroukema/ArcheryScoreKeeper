@@ -1,10 +1,11 @@
-module CurrentEnd exposing (Model, Msg, finished, fromPositions, init, isDragging, overlay, positions, removeArrow, rescore, scores, subscriptions, update, withRadius)
+module CurrentEnd exposing (Model, Msg, chooseArrow, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, subscriptions, update, useForAll)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
 -}
 
 import Arrow
+import ArrowType exposing (ArrowType, Placed)
 import Browser.Dom as Dom
 import Browser.Events
 import Dict exposing (Dict)
@@ -15,17 +16,17 @@ import Svg.Attributes as SvgAttr
 import Svg.Events
 import Target exposing (Rules)
 import Task
-import Types exposing (ArrowSpec, FloatPosition, Score, Shot)
+import Types exposing (ArrowSpec, FloatPosition, Score)
 
 
 
 -- Model
 
 
-{-| `radius` is that of the arrows, in target units. `limit` is how many arrows the end must have. Without it, it can be any number.
+{-| `next` is the type of the arrows that are still to be placed. `limit` is how many arrows the end must have. Without it, it can be any number.
 -}
 type alias Model =
-    { radius : Float
+    { next : ArrowType
     , shots : Dict Int Shot
     , limit : Maybe Int
     , selected : Maybe Int
@@ -33,6 +34,13 @@ type alias Model =
     , press : Maybe Press
     , lens : Maybe Lens
     , touchId : Int
+    }
+
+
+type alias Shot =
+    { arrow : ArrowSpec
+    , score : Score
+    , arrowType : ArrowType
     }
 
 
@@ -78,9 +86,9 @@ type alias Drag =
     }
 
 
-init : Float -> Maybe Int -> Model
-init radius limit =
-    { radius = radius
+init : ArrowType -> Maybe Int -> Model
+init next limit =
+    { next = next
     , shots = Dict.empty
     , limit = limit
     , selected = Just 1
@@ -110,23 +118,31 @@ finished model =
         Nothing
 
 
-{-| Where the arrows placed so far are on the target.
+{-| The arrows placed so far.
 -}
-positions : Model -> List FloatPosition
-positions model =
-    List.map (.arrow >> .pos) (Dict.values model.shots)
+placed : Model -> List Placed
+placed model =
+    List.map (\shot -> Placed shot.arrow.pos shot.arrowType) (Dict.values model.shots)
 
 
 {-| An end with arrows already placed, ready for the next one if there is room.
 -}
-fromPositions : Rules -> Float -> Maybe Int -> List FloatPosition -> Model
-fromPositions rules radius limit placed =
+fromPlaced : Rules -> ArrowType -> Maybe Int -> List Placed -> Model
+fromPlaced rules next limit arrows =
     let
+        shots =
+            List.take (Maybe.withDefault (List.length arrows) limit) arrows
+                |> List.indexedMap (\index { pos, arrow } -> ( index + 1, toShot rules arrow pos ))
+                |> Dict.fromList
+
         model =
-            List.take (Maybe.withDefault (List.length placed) limit) placed
-                |> List.indexedMap (\index pos -> ( index + 1, pos ))
-                |> List.foldl (\( index, pos ) -> setShot rules index pos) (init radius limit)
+            init next limit
     in
+    selectNext { model | shots = shots }
+
+
+selectNext : Model -> Model
+selectNext model =
     { model | selected = firstEmpty model }
 
 
@@ -134,14 +150,45 @@ fromPositions rules radius limit placed =
 -}
 rescore : Rules -> Model -> Model
 rescore rules model =
-    withRadius rules model.radius model
+    fromPlaced rules model.next model.limit (placed model)
 
 
-{-| The same arrows, but thicker or thinner.
+{-| The placed arrow that is selected, with its number.
 -}
-withRadius : Rules -> Float -> Model -> Model
-withRadius rules radius model =
-    fromPositions rules radius model.limit (positions model)
+selectedArrow : Model -> Maybe ( Int, ArrowType )
+selectedArrow model =
+    model.selected
+        |> Maybe.andThen (\index -> Maybe.map (\shot -> ( index, shot.arrowType )) (Dict.get index model.shots))
+
+
+{-| Select a placed arrow, or go back to the next one if it already is.
+-}
+selectArrow : Int -> Model -> Model
+selectArrow index model =
+    if model.selected /= Just index && Dict.member index model.shots then
+        { model | selected = Just index }
+
+    else
+        selectNext model
+
+
+{-| Change the type of the selected arrow if it is placed, and otherwise of the
+ones still to be placed.
+-}
+chooseArrow : Rules -> ArrowType -> Model -> Model
+chooseArrow rules arrow model =
+    case selectedArrow model of
+        Just ( index, _ ) ->
+            selectNext
+                { model | shots = Dict.update index (Maybe.map (\shot -> toShot rules arrow shot.arrow.pos)) model.shots }
+
+        Nothing ->
+            { model | next = arrow }
+
+
+useForAll : Rules -> ArrowType -> Model -> Model
+useForAll rules arrow model =
+    fromPlaced rules arrow model.limit (List.map (\{ pos } -> Placed pos arrow) (placed model))
 
 
 {-| Take away the selected arrow, or the last one if the selected one is still
@@ -166,8 +213,8 @@ removeArrow rules model =
                     last
     in
     case index of
-        Just placed ->
-            rescore rules { model | shots = Dict.remove placed model.shots }
+        Just number ->
+            rescore rules { model | shots = Dict.remove number model.shots }
 
         Nothing ->
             model
@@ -598,30 +645,40 @@ placeShot rules pos target model =
     case model.selected of
         Just index ->
             let
-                placed =
+                changed =
                     setShot rules index (toTarget rules target pos) model
             in
-            case firstEmpty placed of
+            case firstEmpty changed of
                 Just empty ->
-                    { placed | selected = Just empty }
+                    { changed | selected = Just empty }
 
                 Nothing ->
-                    placed
+                    changed
 
         Nothing ->
             model
 
 
-{-| The position is in target units.
+{-| The position is in target units. An arrow that is moved keeps its type.
 -}
 setShot : Rules -> Int -> FloatPosition -> Model -> Model
 setShot rules index pos model =
     let
-        shot =
-            ArrowSpec model.radius pos
-                |> Target.scoreArrow rules
+        arrowType =
+            Dict.get index model.shots
+                |> Maybe.map .arrowType
+                |> Maybe.withDefault model.next
     in
-    { model | shots = Dict.insert index shot model.shots }
+    { model | shots = Dict.insert index (toShot rules arrowType pos) model.shots }
+
+
+toShot : Rules -> ArrowType -> FloatPosition -> Shot
+toShot rules arrowType pos =
+    let
+        { arrow, score } =
+            Target.scoreArrow rules (ArrowType.at pos arrowType)
+    in
+    Shot arrow score arrowType
 
 
 
@@ -683,7 +740,7 @@ overlay rules model =
         shots =
             case ( aimed, model.selected ) of
                 ( Just point, Just index ) ->
-                    Dict.update index (Maybe.map (\_ -> Target.scoreArrow rules (ArrowSpec model.radius point))) model.shots
+                    Dict.update index (Maybe.map (\shot -> toShot rules shot.arrowType point)) model.shots
 
                 _ ->
                     model.shots
@@ -691,7 +748,7 @@ overlay rules model =
         newArrow =
             case ( aimed, firstEmpty model ) of
                 ( Just point, Just _ ) ->
-                    [ ArrowSpec model.radius point ]
+                    [ ArrowType.at point model.next ]
 
                 _ ->
                     []

@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -7,7 +7,7 @@ format.
 
 import ArrowPart exposing (Part, PartType)
 import ArrowRules
-import ArrowType exposing (ArrowType)
+import ArrowType exposing (ArrowType, Placed)
 import Decoding
 import Dict exposing (Dict)
 import Format exposing (Format, Stage)
@@ -16,7 +16,6 @@ import Json.Encode as Encode
 import Scorecard exposing (End, Scorecard)
 import Target exposing (Rules)
 import Time exposing (Posix)
-import Types exposing (FloatPosition)
 
 
 
@@ -41,8 +40,9 @@ empty =
 
 {-| `rules` and `currentEnd` are of the end being shot. Rounds from before the
 app kept the date have no `started`. `updated` tells which copy of a round is
-the latest when importing. All ends are shot with the same type of arrow, of
-which the round keeps its own copy.
+the latest when importing. `arrow` is for the arrows still to be shot. The
+ones that were shot have their own, so types can be mixed. All are copies, so
+that later changes do not affect the round.
 -}
 type alias Record =
     { id : String
@@ -52,7 +52,7 @@ type alias Record =
     , kind : Kind
     , scorecard : Scorecard
     , rules : Rules
-    , currentEnd : List FloatPosition
+    , currentEnd : List Placed
     , arrow : ArrowType
     }
 
@@ -170,6 +170,8 @@ replacePart touch part oldId partType store =
         inRecord record =
             { record
                 | arrow = inArrow record.arrow
+                , scorecard = Scorecard.mapArrows inArrow record.scorecard
+                , currentEnd = List.map (\placed -> { placed | arrow = inArrow placed.arrow }) record.currentEnd
                 , kind =
                     case record.kind of
                         Free ->
@@ -285,11 +287,45 @@ allowsArrow kind arrow =
     List.isEmpty (arrowProblems kind arrow)
 
 
-{-| A round has one type of arrow, so all its ends are scored again.
+{-| Whether the arrows of a round may be of different types.
 -}
-changeArrows : ArrowType -> Record -> Record
-changeArrows arrow record =
-    { record | arrow = arrow, scorecard = Scorecard.rescore (ArrowType.radius arrow) record.scorecard }
+arrowsCanMix : Record -> Bool
+arrowsCanMix record =
+    case record.kind of
+        Free ->
+            True
+
+        Prescribed { arrowRules } ->
+            not arrowRules.sameAllRound
+
+
+{-| The types of the arrows that were shot, each only once.
+-}
+arrowsUsed : Record -> List ArrowType
+arrowsUsed record =
+    (Scorecard.arrows record.scorecard ++ List.map .arrow record.currentEnd)
+        |> List.foldl
+            (\arrow found ->
+                if List.member arrow found then
+                    found
+
+                else
+                    arrow :: found
+            )
+            []
+        |> List.reverse
+
+
+{-| As if the whole round was shot with this type. The saved ends are scored
+again.
+-}
+useForAll : ArrowType -> Record -> Record
+useForAll arrow record =
+    { record
+        | arrow = arrow
+        , scorecard = Scorecard.useForAll arrow record.scorecard
+        , currentEnd = List.map (\placed -> { placed | arrow = arrow }) record.currentEnd
+    }
 
 
 {-| Whether all ends of a prescribed round are shot.
@@ -434,11 +470,12 @@ mergeById incoming existing =
 2.  Free shoots and prescribed rounds, with one target for all ends.
 3.  Distances, animal targets, and prescribed rounds in stages.
 4.  Types of arrows and their parts.
+5.  More than one type of arrows in a round.
 
 -}
 formatVersion : Int
 formatVersion =
-    4
+    5
 
 
 appName : String
@@ -460,8 +497,20 @@ encode store =
             ]
 
 
+{-| Shot arrows that are not of the type of the round have its place in
+`otherArrows`.
+-}
 encodeRecord : Record -> Encode.Value
 encodeRecord record =
+    let
+        others =
+            List.filter ((/=) record.arrow) (arrowsUsed record)
+
+        encodeArrow arrow =
+            List.indexedMap Tuple.pair others
+                |> List.filter (\( _, other ) -> other == arrow)
+                |> List.map (\( index, _ ) -> ( "arrow", Encode.int index ))
+    in
     Encode.object
         [ ( "id", Encode.string record.id )
         , ( "started", Maybe.withDefault Encode.null (Maybe.map encodeTime record.started) )
@@ -476,11 +525,12 @@ encodeRecord record =
                     encodeFormat format
           )
         , ( "arrow", ArrowType.encode record.arrow )
-        , ( "ends", Scorecard.encode record.scorecard )
+        , ( "otherArrows", Encode.list ArrowType.encode others )
+        , ( "ends", Scorecard.encode encodeArrow record.scorecard )
         , ( "currentEnd"
           , Encode.object
                 (Scorecard.encodeRules record.rules
-                    ++ [ ( "positions", Scorecard.encodePositions record.currentEnd ) ]
+                    ++ [ ( "positions", Scorecard.encodePlaced encodeArrow record.currentEnd ) ]
                 )
           )
         ]
@@ -598,17 +648,40 @@ byId decoder =
 
 recordDecoder : Decoder Format -> Decoder Record
 recordDecoder decodeFormat =
+    Decode.map2 Tuple.pair
+        (Decoding.optional "arrow" ArrowType.decoder ArrowType.standard)
+        (Decoding.optional "otherArrows" (Decode.list ArrowType.decoder) [])
+        |> Decode.andThen (\( arrow, others ) -> recordWithArrowsDecoder decodeFormat arrow others)
+
+
+recordWithArrowsDecoder : Decoder Format -> ArrowType -> List ArrowType -> Decoder Record
+recordWithArrowsDecoder decodeFormat arrow others =
+    let
+        otherDecoder =
+            Decode.int
+                |> Decode.andThen
+                    (\index ->
+                        case List.drop index others of
+                            other :: _ ->
+                                Decode.succeed other
+
+                            [] ->
+                                Decode.fail "Unknown arrow"
+                    )
+
+        arrowDecoder =
+            Decoding.optional "arrow" otherDecoder arrow
+    in
     Decode.map8 Record
         (Decode.field "id" idDecoder)
         (Decode.field "started" (Decode.nullable timeDecoder))
         (Decode.field "updated" timeDecoder)
         (Decode.field "finished" Decode.bool)
         (Decode.field "format" (Decode.map (Maybe.withDefault Free) (Decode.nullable (Decode.map Prescribed decodeFormat))))
-        (Decode.field "ends" Scorecard.decoder)
+        (Decode.field "ends" (Scorecard.decoder arrowDecoder))
         (Decode.field "currentEnd" Scorecard.rulesDecoder)
-        (Decode.at [ "currentEnd", "positions" ] Scorecard.positionsDecoder)
-        |> Decode.map2 (\arrow withArrow -> withArrow arrow)
-            (Decoding.optional "arrow" ArrowType.decoder ArrowType.standard)
+        (Decode.at [ "currentEnd", "positions" ] (Scorecard.placedDecoder arrowDecoder))
+        |> Decode.map (\withArrow -> withArrow arrow)
 
 
 customArrowDecoder : Decoder CustomArrow
@@ -722,7 +795,7 @@ version1Decoder =
                     (Decode.field "finished" Decode.bool)
                     (Decode.field "ends" (plainEndsDecoder rules))
                     (Decode.succeed rules)
-                    (Decode.field "currentEnd" Scorecard.positionsDecoder)
+                    (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
                     |> Decode.map (\withArrow -> withArrow ArrowType.standard)
             )
 
@@ -731,7 +804,7 @@ version1Decoder =
 -}
 plainEndsDecoder : Rules -> Decoder Scorecard
 plainEndsDecoder rules =
-    Decode.list (Decode.map (End rules) Scorecard.entriesDecoder)
+    Decode.list (Decode.map (End rules) (Scorecard.entriesDecoder (Decode.succeed ArrowType.standard)))
         |> Decode.map Scorecard.fromEnds
 
 
@@ -756,7 +829,7 @@ fromLegacy now json =
         withRules rules =
             Decode.map2 (toRecord rules)
                 (Decode.field "ends" (plainEndsDecoder rules))
-                (Decode.field "currentEnd" Scorecard.positionsDecoder)
+                (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
 
         -- The very first version stored only the list of ends. Before the
         -- field target was added there were no rules.
