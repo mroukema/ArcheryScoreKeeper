@@ -23,7 +23,7 @@
     </radialGradient>
   </defs>
 
-  <!-- Target Sheet Background (Standard A0 / IFAA Group 1 aspect ratio 84.1 x 118.9 cm) -->
+  <!-- Background -->
   <rect x="0" y="0" width="841" height="1189" fill="url(#bgGrad)"/>
 
   <!-- Stylized Pine Foliage Accents -->
@@ -131,7 +131,7 @@
     </g>
   </g>
 
-  <!-- IFAA Group 1 Official Scoring Zone Lines -->
+  <!-- Scoring Zone Lines -->
   <g id="scoring-zones" fill="none" stroke="#ffffff" stroke-width="2.5">
     <!-- Outer Wound / Body Scoring Line (aligned around head, torso & hip) -->
     <path d="M 366,345
@@ -144,17 +144,9 @@
              C 405,605 375,545 366,470
              Z"/>
 
-    <!-- Inner Vital / Kill Zone Capsule (Group 1: 8.75" wide x 14.25" long, tilted ~16 deg) -->
+    <!-- Inner Vital / Kill Zone Capsule (8.75" wide x 14.25" long, tilted ~16 deg) -->
     <g transform="translate(505, 605) rotate(-16)">
       <rect x="-108" y="-182" width="216" height="364" rx="108" ry="108"/>
     </g>
-  </g>
-
-  <!-- Target Identification Footer -->
-  <g transform="translate(65, 1085)" font-family="Arial, Helvetica, sans-serif" fill="#ffffff">
-    <circle cx="30" cy="30" r="26" fill="#ffffff" stroke="#b22222" stroke-width="3"/>
-    <text x="30" y="34" font-size="11" font-weight="bold" text-anchor="middle" fill="#1a1a1a">IFAA</text>
-    <text x="70" y="25" font-size="14" font-weight="bold">GROUP 1 — BLACK BEAR</text>
-    <text x="70" y="44" font-size="11" opacity="0.9">Animal Round Target Face (84.1 × 118.9 cm)</text>
   </g>
 </svg>
