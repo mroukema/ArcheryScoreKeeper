@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -130,14 +130,21 @@ arrowsAreOpen record =
            )
 
 
-allowsArrow : Kind -> ArrowType -> Bool
-allowsArrow kind arrow =
+{-| Why the arrows may not be used.
+-}
+arrowProblems : Kind -> ArrowType -> List String
+arrowProblems kind arrow =
     case kind of
         Free ->
-            True
+            []
 
         Prescribed { arrowRules } ->
-            ArrowRules.allows arrowRules arrow
+            ArrowRules.problems arrowRules arrow
+
+
+allowsArrow : Kind -> ArrowType -> Bool
+allowsArrow kind arrow =
+    List.isEmpty (arrowProblems kind arrow)
 
 
 {-| A round has one type of arrow, so all its ends are scored again.

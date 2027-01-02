@@ -3,6 +3,7 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
+import ArrowPart exposing (Fletching, Shaft, Tip)
 import ArrowRules exposing (ArrowRules)
 import ArrowType
 import DistanceField
@@ -30,6 +31,9 @@ type alias Model =
 type alias TypedArrowRules =
     { minDiameter : String
     , maxDiameter : String
+    , shafts : List Shaft
+    , tips : List Tip
+    , fletchings : List Fletching
     , sameAllRound : Bool
     }
 
@@ -95,6 +99,9 @@ typeArrowRules rules =
     in
     { minDiameter = typed rules.minDiameter
     , maxDiameter = typed rules.maxDiameter
+    , shafts = rules.shafts
+    , tips = rules.tips
+    , fletchings = rules.fletchings
     , sameAllRound = rules.sameAllRound
     }
 
@@ -114,7 +121,7 @@ toArrowRules typed =
                 Err "The thinnest arrows cannot be thicker than the thickest."
 
             else
-                Ok (ArrowRules least most typed.sameAllRound)
+                Ok (ArrowRules least most typed.shafts typed.tips typed.fletchings typed.sameAllRound)
     in
     Result.map2 check (limit typed.minDiameter) (limit typed.maxDiameter)
         |> Result.andThen identity
@@ -270,10 +277,31 @@ arrowRulesCard typed =
                 , placeholder = Nothing
                 , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
                 }
+
+        -- Any number of them can be chosen.
+        allowed part chosen change =
+            Ui.option part.label
+                (List.map
+                    (\{ value, name } ->
+                        Ui.choice (List.member value chosen) (ChangedArrowRules (change (toggle value chosen))) name
+                    )
+                    part.options
+                )
+
+        toggle value chosen =
+            if List.member value chosen then
+                List.filter ((/=) value) chosen
+
+            else
+                chosen ++ [ value ]
     in
     Ui.card [ spacing 20 ]
         [ column [ width fill, spacing 8 ]
-            [ el [ Font.semiBold ] (text "Allowed arrow diameter in mm")
+            [ Ui.heading "Allowed arrows"
+            , Ui.muted "All arrows are allowed unless you choose something here. You can choose more than one of each."
+            ]
+        , column [ width fill, spacing 8 ]
+            [ el [ Font.semiBold ] (text "Diameter in mm")
             , wrappedRow [ spacing 12 ]
                 [ diameterInput "Thinnest" typed.minDiameter (\value -> { typed | minDiameter = value })
                 , diameterInput "Thickest" typed.maxDiameter (\value -> { typed | maxDiameter = value })
@@ -285,6 +313,9 @@ arrowRulesCard typed =
                 Ok _ ->
                     Ui.muted "Leave empty for no limit."
             ]
+        , allowed ArrowPart.shaft typed.shafts (\shafts -> { typed | shafts = shafts })
+        , allowed ArrowPart.tip typed.tips (\tips -> { typed | tips = tips })
+        , allowed ArrowPart.fletching typed.fletchings (\fletchings -> { typed | fletchings = fletchings })
         , Ui.option "Changing arrows after the first end"
             [ Ui.choice (not typed.sameAllRound) (ChangedArrowRules { typed | sameAllRound = False }) "Allowed"
             , Ui.choice typed.sameAllRound (ChangedArrowRules { typed | sameAllRound = True }) "Not allowed"

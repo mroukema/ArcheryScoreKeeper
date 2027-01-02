@@ -124,7 +124,7 @@ describe format =
     let
         end =
             ("maximum " ++ String.fromInt (maxScore format))
-                :: Maybe.withDefault [] (Maybe.map List.singleton (ArrowRules.describe format.arrowRules))
+                :: ArrowRules.describe format.arrowRules
     in
     String.join ", " <|
         case format.stages of

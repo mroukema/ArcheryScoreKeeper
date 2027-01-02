@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Arrow
+import ArrowPart exposing (Fletching, Shaft, Tip)
 import ArrowType exposing (ArrowType)
 import Browser
 import Browser.Dom as Dom
@@ -165,13 +166,17 @@ type Page
     | RoundPage OpenRound
 
 
-{-| A type of arrow being added, or changed if it has an id. The diameter is as
-typed.
+{-| A type of arrow being added, or changed if it has an id. The diameter and
+length are as typed.
 -}
 type alias ArrowDraft =
     { id : Maybe String
     , name : String
     , diameter : String
+    , length : String
+    , shaft : Maybe Shaft
+    , tip : Maybe Tip
+    , fletching : Maybe Fletching
     }
 
 
@@ -1077,29 +1082,31 @@ arrowsPage model draft =
                 |> List.sortBy (.arrow >> .name >> String.toLower)
 
         arrowRow id arrow =
-            row
+            wrappedRow
                 [ width fill
                 , padding 12
                 , spacing 8
                 , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
                 , Border.color Ui.colors.line
                 ]
-                [ column [ width fill, spacing 6 ]
+                [ column [ width (Element.minimum 170 fill), spacing 6 ]
                     [ paragraph [ Font.semiBold ] [ text arrow.name ]
-                    , Ui.muted (String.fromFloat arrow.diameter ++ " mm")
+                    , Ui.muted (ArrowType.describe arrow)
                     ]
-                , if id == Nothing then
-                    none
+                , row [ alignRight, spacing 8 ]
+                    [ if id == Nothing then
+                        none
 
-                  else
-                    Ui.labelledButton ("Edit " ++ arrow.name)
-                        (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter }))
-                        "Edit"
-                , if model.store.defaultArrow == id then
-                    el [ padding 12, Font.semiBold ] (text "Default")
+                      else
+                        Ui.labelledButton ("Edit " ++ arrow.name)
+                            (EditedArrow (Just { id = id, name = arrow.name, diameter = String.fromFloat arrow.diameter, length = Maybe.withDefault "" (Maybe.map String.fromFloat arrow.length), shaft = arrow.shaft, tip = arrow.tip, fletching = arrow.fletching }))
+                            "Edit"
+                    , if model.store.defaultArrow == id then
+                        el [ padding 12, Font.semiBold ] (text "Default")
 
-                  else
-                    Ui.labelledButton ("Make " ++ arrow.name ++ " the default") (ChoseDefaultArrow id) "Make default"
+                      else
+                        Ui.labelledButton ("Make " ++ arrow.name ++ " the default") (ChoseDefaultArrow id) "Make default"
+                    ]
                 ]
     in
     narrowPage
@@ -1116,12 +1123,36 @@ arrowsPage model draft =
                 arrowForm model open
 
             Nothing ->
-                Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "" })) "Add arrows"
+                Ui.primaryButton (EditedArrow (Just { id = Nothing, name = "", diameter = "", length = "", shaft = Nothing, tip = Nothing, fletching = Nothing })) "Add arrows"
         ]
 
 
 arrowForm : Model -> ArrowDraft -> Element Msg
 arrowForm model draft =
+    let
+        -- Choosing the same one again clears it.
+        partOption part chosen change =
+            Ui.option part.label
+                (List.map
+                    (\{ value, name } ->
+                        Ui.choice (chosen == Just value)
+                            (EditedArrow
+                                (Just
+                                    (change
+                                        (if chosen == Just value then
+                                            Nothing
+
+                                         else
+                                            Just value
+                                        )
+                                    )
+                                )
+                            )
+                            name
+                    )
+                    part.options
+                )
+    in
     Ui.card [ spacing 16 ]
         [ Ui.heading <|
             if draft.id == Nothing then
@@ -1141,7 +1172,17 @@ arrowForm model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Diameter in mm")
             }
-        , case ArrowType.fromTyped draft.name draft.diameter of
+        , Input.text (width (px 100) :: Ui.decimalInputStyle)
+            { onChange = \length -> EditedArrow (Just { draft | length = length })
+            , text = draft.length
+            , placeholder = Nothing
+            , label = Input.labelAbove [ Font.semiBold ] (text "Shaft length in inches")
+            }
+        , partOption ArrowPart.shaft draft.shaft (\shaft -> { draft | shaft = shaft })
+        , partOption ArrowPart.tip draft.tip (\tip -> { draft | tip = tip })
+        , partOption ArrowPart.fletching draft.fletching (\fletching -> { draft | fletching = fletching })
+        , Ui.muted "Only the name and diameter are required. Some prescribed rounds also ask for the shaft, tip or fletching."
+        , case ArrowType.fromTyped draft of
             Ok arrow ->
                 Ui.primaryButton (SavedArrow arrow) "Save arrows"
 
@@ -1162,20 +1203,20 @@ arrowForm model draft =
         ]
 
 
-{-| The arrow in use is a choice too if it is no longer one of the user's.
+{-| If the arrows in use were changed or deleted since, they are not among the
+choices but can still be used.
 -}
 arrowOption : List ArrowType -> (ArrowType -> Msg) -> ArrowType -> Element Msg
 arrowOption known toMsg used =
-    let
-        choices =
-            if List.member used known then
-                known
+    column [ width fill, spacing 8 ]
+        [ Ui.option "Arrows"
+            (List.map (\arrow -> Ui.choice (arrow == used) (toMsg arrow) (ArrowType.toString arrow)) known)
+        , if List.member used known then
+            none
 
-            else
-                used :: known
-    in
-    Ui.option "Arrows"
-        (List.map (\arrow -> Ui.choice (arrow == used) (toMsg arrow) (ArrowType.toString arrow)) choices)
+          else
+            Ui.muted ("This round uses " ++ ArrowType.toString used ++ ", as it was before you changed or deleted it.")
+        ]
 
 
 
@@ -1226,8 +1267,11 @@ arrows it allows.
 formatRow : ArrowType -> Maybe String -> Format -> Element Msg
 formatRow arrow customId format =
     let
+        problems =
+            Rounds.arrowProblems (Prescribed format) arrow
+
         allowed =
-            Rounds.allowsArrow (Prescribed format) arrow
+            List.isEmpty problems
     in
     row
         [ width fill
@@ -1244,7 +1288,7 @@ formatRow arrow customId format =
 
               else
                 paragraph [ Font.size 14, Font.color Ui.colors.danger ]
-                    [ text ("Not with " ++ ArrowType.toString arrow ++ ". Choose other arrows above.") ]
+                    [ text ("Not with " ++ ArrowType.toString arrow ++ ": " ++ String.join ", " problems ++ ". Choose other arrows above.") ]
             ]
         , case customId of
             Just id ->
