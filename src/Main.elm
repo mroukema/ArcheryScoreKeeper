@@ -1266,7 +1266,8 @@ homePage model =
             List.partition .finished (Rounds.newestFirst model.store)
     in
     narrowPage
-        [ el [ paddingXY 0 12 ] (title "Iocheaira")
+        -- Without serifs the first letter looks like an L.
+        [ el [ paddingXY 0 12, Font.family [ Font.typeface "Georgia", Font.typeface "Noto Serif", Font.serif ] ] (title "Iocheaira")
         , saveWarning model
         , unreadableWarning model
         , Ui.linkButton newRoundUrl "Start a new round"
