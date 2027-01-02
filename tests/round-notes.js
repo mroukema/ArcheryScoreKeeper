@@ -209,6 +209,75 @@ require("./lib")(
     await screenshot(p, "a6");
     await checkWidth(p, "home");
 
+    // about the whole round, before anything is shot
+    const r = await openApp({ viewport: { width: 320, height: 700 } });
+    await url(r, "#new");
+    await press(r, "Start free shoot");
+    await r.waitForTimeout(200);
+    check(
+      !/Notes\n/.test(await textOf(r)) &&
+        !(await count(r, "Add a note to an end")),
+      "only a button",
+    );
+    await press(r, "Add a note to the round");
+    check(
+      await note(r).evaluate((e) => e == document.activeElement),
+      "round note: ready to type",
+    );
+    await r.keyboard.type("Windy, @1 new string");
+    check(
+      !(await count(r, "Name shot 1 in the note")),
+      "a round has no shots to name",
+    );
+    await tapTarget(r, 0, 0);
+    await press(r, "Save end");
+    check(
+      (await note(r).inputValue()) == "Windy, @1 new string",
+      "still being written after an end",
+    );
+    await screenshot(r, "b1");
+    await checkWidth(r, "round note");
+    await press(r, "Save note");
+    check(
+      (await round(r)).note == "Windy, @1 new string" &&
+        (await round(r)).ends[0].note === undefined,
+      "round note saved",
+    );
+    check(
+      /Whole round\n+Windy, @1 new string/.test(await textOf(r)) &&
+        !(await count(r, "Add a note to the round")),
+      "round note shown",
+    );
+    await press(r, "Add a note to an end");
+    await press(r, "End 1");
+    await note(r).fill("@1 good");
+    await press(r, "Save note");
+    check(
+      /Whole round[\s\S]*Windy[\s\S]*End 1\n+@1 \(X\) good/.test(
+        await textOf(r),
+      ),
+      "together, the round first",
+    );
+    await screenshot(r, "b2");
+    await press(r, "Finish round");
+    await r.waitForTimeout(100);
+    const kept = await stored(r);
+    const t2 = await openApp();
+    fs.writeFileSync(temp("r.json"), JSON.stringify(kept));
+    await importFile(t2, temp("r.json"));
+    check(
+      JSON.stringify(await stored(t2)) == JSON.stringify(kept),
+      "round note imported",
+    );
+    await press(r, "Edit the note of the round");
+    await note(r).fill(" ");
+    await press(r, "Save note");
+    check(
+      (await round(r)).note === undefined &&
+        (await count(r, "Add a note to the round")) == 1,
+      "round note emptied",
+    );
+
     // back to the first name
     await url(p, "#round/" + (await round(p)).id);
     await press(p, "Details");
@@ -245,9 +314,21 @@ require("./lib")(
     const n = await stored(o);
     check(
       old.version == 13 &&
-        n.version == 14 &&
+        n.version == 15 &&
         JSON.stringify(n.rounds) == JSON.stringify(old.rounds),
       "version 13 upgraded",
+    );
+    const v14 = JSON.parse(fs.readFileSync(fixture("version-14.json")));
+    const u = await openApp({}, { archeryRounds: JSON.stringify(v14) });
+    await url(u, "#settings");
+    await press(u, "Metric");
+    await u.waitForTimeout(100);
+    const w = await stored(u);
+    check(
+      v14.version == 14 &&
+        w.version == 15 &&
+        JSON.stringify(w.rounds) == JSON.stringify(v14.rounds),
+      "version 14 upgraded",
     );
     await url(o, "#new");
     await press(o, "Start WA 720 Outdoor");

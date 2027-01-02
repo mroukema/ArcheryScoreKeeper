@@ -26,7 +26,7 @@ require("./lib")(
     await p.waitForTimeout(300);
     let s = await stored(p);
     check(
-      s.version == 14 && s.rounds.length == 1 && s.rounds[0].format === null,
+      s.version == 15 && s.rounds.length == 1 && s.rounds[0].format === null,
       "one free round",
     );
     check(

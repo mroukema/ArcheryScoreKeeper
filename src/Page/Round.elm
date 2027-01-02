@@ -415,6 +415,7 @@ currentEndCard store open record =
         , if open.showNote || open.note /= "" then
             Notes.field
                 { id = Model.endNoteId
+                , hint = Notes.endHint
                 , note = open.note
                 , shots =
                     -- A free shoot always has a place for one more.

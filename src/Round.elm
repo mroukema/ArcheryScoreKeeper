@@ -22,7 +22,7 @@ the latest when importing. `arrow` is for the arrows still to be shot. The
 ones that were shot have their own, so types can be mixed. All are copies, so
 that later changes do not affect the round. With `tracksSingles` the numbers of
 arrows are filled in, if they have them. `bow` and `note` are for the end being shot.
-`name` is empty unless the shooter renamed the round. What it was started as is always
+`roundNote` is about the whole round. `name` is empty unless the shooter renamed it. What it was started as is always
 in `kind`.
 -}
 type alias Record =
@@ -39,6 +39,7 @@ type alias Record =
     , bow : Maybe Bow.Shot
     , note : String
     , name : String
+    , roundNote : String
     }
 
 
@@ -87,6 +88,7 @@ new now rules arrow bow kind =
     , bow = bow
     , note = ""
     , name = ""
+    , roundNote = ""
     }
 
 

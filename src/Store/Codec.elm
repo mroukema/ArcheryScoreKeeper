@@ -44,11 +44,12 @@ import Units
 12. Presets that more than one bow can have.
 13. Weights and spine of types of arrows.
 14. Notes of ends, and names of rounds.
+15. Notes of rounds.
 
 -}
 formatVersion : Int
 formatVersion =
-    14
+    15
 
 
 appName : String
@@ -134,6 +135,7 @@ encodeRecord record =
                 else
                     [ ( "name", Encode.string record.name ) ]
                )
+            ++ Scorecard.encodeNote record.roundNote
         )
 
 
@@ -357,6 +359,7 @@ recordWithArrowsDecoder decodeFormat bows arrow others =
         |> with (Decode.field "currentEnd" bowDecoder)
         |> with (Decode.field "currentEnd" Scorecard.noteDecoder)
         |> with (Decoding.optional "name" nameDecoder "")
+        |> with Scorecard.noteDecoder
 
 
 nameDecoder : Decoder String
@@ -557,7 +560,7 @@ version1Decoder =
                     (Decode.field "ends" (plainEndsDecoder rules))
                     (Decode.succeed rules)
                     (Decode.field "currentEnd" (Scorecard.placedDecoder (Decode.succeed ArrowType.standard)))
-                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True Nothing "" "")
+                    |> Decode.map (\withArrow -> withArrow ArrowType.standard True Nothing "" "" "")
             )
 
 
@@ -589,6 +592,7 @@ fromLegacy now json =
             , bow = Nothing
             , note = ""
             , name = ""
+            , roundNote = ""
             }
 
         withRules rules =
