@@ -19,6 +19,7 @@ type alias Bow =
     , drawWeight : Maybe Measure
     , drawLength : Maybe Measure
     , length : Maybe Measure
+    , braceHeight : Maybe Measure
     , notes : String
     , accessories : List String
     }
@@ -32,13 +33,14 @@ type alias Shot =
     , name : String
     , category : Maybe PartType
     , drawWeight : Maybe Measure
+    , braceHeight : Maybe Measure
     , accessories : List Accessory.Shot
     }
 
 
 toShot : String -> List Accessory.Shot -> Bow -> Shot
-toShot id accessories { name, category, drawWeight } =
-    Shot id name category drawWeight accessories
+toShot id accessories { name, category, drawWeight, braceHeight } =
+    Shot id name category drawWeight braceHeight accessories
 
 
 {-| The user can add more, in the same way as types of arrow parts. The ids are
@@ -60,11 +62,18 @@ toString bow =
     String.join ", " (bow.name :: essentials bow)
 
 
-{-| With what was attached to it.
+{-| With how it was set up and what was attached to it.
 -}
 toFullString : Shot -> String
 toFullString bow =
     toString bow
+        ++ (case bow.braceHeight of
+                Just height ->
+                    ", brace height " ++ measureToString height
+
+                Nothing ->
+                    ""
+           )
         ++ (if List.isEmpty bow.accessories then
                 ""
 
@@ -94,6 +103,7 @@ describe bow =
             ++ List.filterMap identity
                 [ detail "draw length" bow.drawLength
                 , detail "length" bow.length
+                , detail "brace height" bow.braceHeight
                 ]
 
 
@@ -118,6 +128,7 @@ type Quantity
     = DrawWeight
     | DrawLength
     | Length
+    | BraceHeight
 
 
 units : Quantity -> List Unit
@@ -175,6 +186,12 @@ range quantity unit =
 
         ( DrawLength, _ ) ->
             ( 14, 40 )
+
+        ( BraceHeight, Centimetres ) ->
+            ( 7, 31 )
+
+        ( BraceHeight, _ ) ->
+            ( 3, 12 )
 
         ( Length, Centimetres ) ->
             ( 50, 230 )
@@ -235,6 +252,7 @@ encode bow =
     , ( "drawWeight", orNull encodeMeasure bow.drawWeight )
     , ( "drawLength", orNull encodeMeasure bow.drawLength )
     , ( "length", orNull encodeMeasure bow.length )
+    , ( "braceHeight", orNull encodeMeasure bow.braceHeight )
     , ( "notes", Encode.string bow.notes )
     , ( "accessories", Encode.list Encode.string bow.accessories )
     ]
@@ -247,6 +265,7 @@ encodeShot bow =
         , ( "name", Encode.string bow.name )
         , ( "category", orNull ArrowPart.encode bow.category )
         , ( "drawWeight", orNull encodeMeasure bow.drawWeight )
+        , ( "braceHeight", orNull encodeMeasure bow.braceHeight )
         , ( "accessories", Encode.list Accessory.encodeShot bow.accessories )
         ]
 
@@ -266,23 +285,25 @@ encodeMeasure { amount, unit } =
 
 decoder : Decoder Bow
 decoder =
-    Decode.map7 Bow
+    Decode.map8 Bow
         nameDecoder
         categoryDecoder
         (measureField "drawWeight" DrawWeight)
         (measureField "drawLength" DrawLength)
         (measureField "length" Length)
+        (Decoding.optional "braceHeight" (Decode.nullable (measureDecoder BraceHeight)) Nothing)
         (Decode.field "notes" Decode.string)
         (Decoding.optional "accessories" (Decode.list Decode.string) [])
 
 
 shotDecoder : Decoder Shot
 shotDecoder =
-    Decode.map5 Shot
+    Decode.map6 Shot
         (Decode.field "id" Decode.string)
         nameDecoder
         categoryDecoder
         (measureField "drawWeight" DrawWeight)
+        (Decoding.optional "braceHeight" (Decode.nullable (measureDecoder BraceHeight)) Nothing)
         (Decoding.optional "accessories" (Decode.list Accessory.shotDecoder) [])
 
 

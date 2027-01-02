@@ -38,6 +38,7 @@ type alias Draft =
     , drawWeight : Typed
     , drawLength : Typed
     , length : Typed
+    , braceHeight : Typed
     , notes : String
     , accessories : List String
     }
@@ -87,6 +88,7 @@ toDraft store id bow =
     , drawWeight = typed (Units.drawWeight store.units) bow.drawWeight
     , drawLength = typed (Units.bowLength store.units) bow.drawLength
     , length = typed (Units.bowLength store.units) bow.length
+    , braceHeight = typed (Units.bowLength store.units) bow.braceHeight
     , notes = bow.notes
     , accessories = List.filter (\attached -> Dict.member attached store.accessories) bow.accessories
     }
@@ -107,10 +109,11 @@ fromDraft draft =
         Err "The name can have up to 20 characters."
 
     else
-        Result.map3 (\weight drawLength length -> Bow name draft.category weight drawLength length (String.trim draft.notes) draft.accessories)
+        Result.map4 (\weight drawLength length braceHeight -> Bow name draft.category weight drawLength length braceHeight (String.trim draft.notes) draft.accessories)
             (parse DrawWeight draft.drawWeight)
             (parse DrawLength draft.drawLength)
             (parse Length draft.length)
+            (parse BraceHeight draft.braceHeight)
             |> Result.mapError (\_ -> "Correct the numbers to save it.")
 
 
@@ -135,7 +138,7 @@ view : Messages msg -> Store -> Model -> List (Element msg)
 view messages store model =
     let
         blank =
-            Bow "" Nothing Nothing Nothing Nothing "" []
+            Bow "" Nothing Nothing Nothing Nothing Nothing "" []
 
         bows =
             Rounds.bowChoices store
@@ -246,6 +249,7 @@ form messages store model draft =
         , measure "Draw weight" DrawWeight draft.drawWeight (\typed -> { draft | drawWeight = typed })
         , measure "Draw length" DrawLength draft.drawLength (\typed -> { draft | drawLength = typed })
         , measure "Bow length" Length draft.length (\typed -> { draft | length = typed })
+        , measure "Brace height" BraceHeight draft.braceHeight (\typed -> { draft | braceHeight = typed })
         , Ui.option "Accessories"
             (List.map
                 (\{ id, accessory } ->
