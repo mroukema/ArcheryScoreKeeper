@@ -26,7 +26,6 @@ import Scorecard exposing (End)
 import Target exposing (Face, Rules)
 import Task
 import Time exposing (Posix)
-import Types exposing (ArrowSpec)
 import Ui
 
 
@@ -122,6 +121,9 @@ type Msg
     | RemovedArrow
     | ChoseArrowForNext ArrowType
     | ChoseArrow ArrowType
+    | PickedArrow ArrowType
+    | SelectedArrow Int
+    | UsedArrowForAll
     | EditedArrow (Maybe ArrowDraft)
     | EditedPart (Maybe PartDraft)
     | SavedPart PartType
@@ -261,7 +263,7 @@ openRound : Record -> OpenRound
 openRound record =
     { id = record.id
     , rules = record.rules
-    , currentEnd = CurrentEnd.fromPositions record.rules (ArrowType.radius record.arrow) (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
+    , currentEnd = CurrentEnd.fromPlaced record.rules record.arrow (Rounds.arrowLimit record.kind (nextEnd record)) record.currentEnd
     , editing = Nothing
     , setup = Nothing
     , viewing = Nothing
@@ -523,9 +525,39 @@ update msg model =
         ChoseArrow arrow ->
             withRound model <|
                 \open record ->
-                    if Rounds.arrowsAreOpen record && Rounds.allowsArrow record.kind arrow && open.editing == Nothing then
-                        saveRecord (Rounds.changeArrows arrow record)
-                            { model | page = RoundPage { open | currentEnd = CurrentEnd.withRadius open.rules (ArrowType.radius arrow) open.currentEnd } }
+                    let
+                        currentEnd =
+                            open.currentEnd
+                    in
+                    if not (Rounds.arrowsAreOpen record && Rounds.allowsArrow record.kind arrow) || open.editing /= Nothing then
+                        ( model, Cmd.none )
+
+                    else if Rounds.arrowsCanMix record then
+                        saveCurrentEnd { open | currentEnd = { currentEnd | next = arrow } } record model
+
+                    else
+                        saveCurrentEnd { open | currentEnd = CurrentEnd.useForAll open.rules arrow currentEnd } record model
+
+        PickedArrow arrow ->
+            withRound model <|
+                \open record ->
+                    if Rounds.arrowsCanMix record && not record.finished then
+                        saveCurrentEnd { open | currentEnd = CurrentEnd.chooseArrow open.rules arrow open.currentEnd } record model
+
+                    else
+                        ( model, Cmd.none )
+
+        SelectedArrow index ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | currentEnd = CurrentEnd.selectArrow index open.currentEnd } }, Cmd.none )
+
+        UsedArrowForAll ->
+            withRound model <|
+                \open record ->
+                    if Rounds.arrowsCanMix record && not record.finished && open.editing == Nothing then
+                        saveRecord (Rounds.useForAll open.currentEnd.next record)
+                            { model | page = RoundPage { open | currentEnd = CurrentEnd.useForAll open.rules open.currentEnd.next open.currentEnd } }
 
                     else
                         ( model, Cmd.none )
@@ -671,14 +703,14 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( savedEnd endNumber record, open.editing ) of
-                        ( Just ( rules, positions ), Nothing ) ->
+                        ( Just ( rules, placed ), Nothing ) ->
                             ( { model
                                 | confirming = Nothing
                                 , page =
                                     RoundPage
                                         { open
                                             | rules = rules
-                                            , currentEnd = CurrentEnd.fromPositions rules (ArrowType.radius record.arrow) (Rounds.arrowLimit record.kind endNumber) positions
+                                            , currentEnd = CurrentEnd.fromPlaced rules record.arrow (Rounds.arrowLimit record.kind endNumber) placed
                                             , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules }
                                             , setup = Nothing
                                         }
@@ -784,7 +816,7 @@ withRound model change =
 -}
 savedEnd endNumber record =
     Dict.get endNumber record.scorecard
-        |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.positions end))
+        |> Maybe.andThen (\end -> Maybe.map (Tuple.pair end.rules) (Scorecard.placed end))
 
 
 openArrowDraft : Model -> Maybe ArrowDraft
@@ -875,7 +907,7 @@ saveCurrentEnd : OpenRound -> Record -> Model -> ( Model, Cmd Msg )
 saveCurrentEnd open record model =
     let
         changed =
-            { record | rules = open.rules, currentEnd = CurrentEnd.positions open.currentEnd }
+            { record | rules = open.rules, currentEnd = CurrentEnd.placed open.currentEnd, arrow = open.currentEnd.next }
 
         shown =
             { model | page = RoundPage open }
@@ -1584,7 +1616,7 @@ roundPage screen model open record =
                             startedAt model.zone record ++ "  ·  " ++ Format.describe format
                 , Ui.muted <|
                     "Arrows: "
-                        ++ ArrowType.toString record.arrow
+                        ++ String.join " and " (List.map ArrowType.toString (shownArrows done record))
                         ++ (case record.kind of
                                 Prescribed _ ->
                                     if not (Rounds.arrowsAreOpen record) && not record.finished then
@@ -1671,7 +1703,7 @@ roundPage screen model open record =
                     ]
 
               else
-                currentEndCard open record
+                currentEndCard model.store open record
             , scorecardCard screen open record
             , roundControls model open record
             ]
@@ -1748,7 +1780,17 @@ setupCard store open record typed =
         , if Rounds.arrowsAreOpen record && open.editing == Nothing then
             column [ width fill, spacing 8 ]
                 [ arrowOption (List.filter (Rounds.allowsArrow record.kind) (Rounds.arrowChoices store)) ChoseArrow record.arrow
-                , Ui.muted "These are used for the whole round. If you change them, the ends you saved are scored again."
+                , Ui.muted <|
+                    if Rounds.arrowsCanMix record then
+                        "This is used for the next arrows. To change one that you placed, tap its score."
+
+                    else
+                        "This round has to be shot with one type of arrows, so you cannot change them after the first end."
+                , if List.any ((/=) record.arrow) (Rounds.arrowsUsed record) then
+                    Ui.button UsedArrowForAll ("Use " ++ record.arrow.name ++ " for the whole round")
+
+                  else
+                    none
                 ]
 
           else
@@ -1784,21 +1826,112 @@ shotArrows spot record =
     Dict.values record.scorecard
         |> List.filter (\end -> spotOf end.rules == spot)
         |> List.concatMap .entries
-        |> List.filterMap .pos
-        |> List.map (ArrowSpec (ArrowType.radius record.arrow) >> Arrow.arrow [] False)
+        |> List.filterMap (\{ pos, arrow } -> Maybe.map (\place -> Arrow.arrow [] False (ArrowType.at place arrow)) pos)
 
 
-currentEndCard : OpenRound -> Record -> Element Msg
-currentEndCard open record =
+{-| The types of arrows in the round, with the one for the next arrows unless
+the round is done. By name, so that the buttons for them stay in place.
+-}
+shownArrows : Bool -> Record -> List ArrowType
+shownArrows done record =
+    let
+        used =
+            Rounds.arrowsUsed record
+    in
+    List.sortBy (.name >> String.toLower) <|
+        if List.isEmpty used || not (done || List.member record.arrow used) then
+            used ++ [ record.arrow ]
+
+        else
+            used
+
+
+{-| How many arrows there are of each type.
+-}
+countArrows : List ArrowType -> String
+countArrows arrows =
+    List.foldl
+        (\arrow counts ->
+            if List.any (Tuple.first >> (==) arrow) counts then
+                List.map
+                    (\( other, count ) ->
+                        ( other
+                        , if other == arrow then
+                            count + 1
+
+                          else
+                            count
+                        )
+                    )
+                    counts
+
+            else
+                counts ++ [ ( arrow, 1 ) ]
+        )
+        []
+        arrows
+        |> List.map (\( arrow, count ) -> String.fromInt count ++ " " ++ arrow.name)
+        |> String.join ", "
+
+
+currentEndCard : Store -> OpenRound -> Record -> Element Msg
+currentEndCard store open record =
     let
         scores =
             CurrentEnd.scores open.currentEnd
 
         placed =
-            List.length (CurrentEnd.positions open.currentEnd)
+            List.length (CurrentEnd.placed open.currentEnd)
 
         missing =
             List.length (List.filter ((==) Nothing) scores)
+
+        inRound =
+            shownArrows False record
+
+        -- All that could be used, with the ones in this round first.
+        allArrows =
+            if Rounds.arrowsCanMix record then
+                inRound
+                    ++ List.filter (\arrow -> Rounds.allowsArrow record.kind arrow && not (List.member arrow inRound)) (Rounds.arrowChoices store)
+
+            else
+                []
+
+        canPick =
+            List.length allArrows > 1
+
+        pickArrow =
+            case CurrentEnd.selectedArrow open.currentEnd of
+                Just ( number, used ) ->
+                    if canPick then
+                        arrowPicker ("Arrow " ++ String.fromInt number) used allArrows
+
+                    else
+                        none
+
+                Nothing ->
+                    if canPick && List.length inRound > 1 then
+                        arrowPicker "Next arrow" open.currentEnd.next inRound
+
+                    else
+                        none
+
+        arrowPicker label used choices =
+            Ui.option label
+                (List.map (\arrow -> Ui.choice (arrow == used) (PickedArrow arrow) (ArrowType.toString arrow)) choices)
+
+        chip index score =
+            if canPick && score /= Nothing then
+                Ui.chipButton
+                    { selected = Maybe.map Tuple.first (CurrentEnd.selectedArrow open.currentEnd) == Just (index + 1)
+                    , description = "Arrow " ++ String.fromInt (index + 1) ++ ": " ++ Maybe.withDefault "" (Maybe.map .label score)
+                    , onPress = SelectedArrow (index + 1)
+                    }
+                    (Ui.scoreChip 40 open.rules.face score)
+
+            else
+                Ui.scoreChip 40 open.rules.face score
 
         canSave =
             CurrentEnd.finished open.currentEnd /= Nothing
@@ -1851,7 +1984,8 @@ currentEndCard open record =
             , el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ] <|
                 text (String.fromInt (List.sum (List.map (Maybe.map .value >> Maybe.withDefault 0) scores)))
             ]
-        , wrappedRow [ width fill, spacing 6 ] (List.map (Ui.scoreChip 40 open.rules.face) scores)
+        , wrappedRow [ width fill, spacing 6 ] (List.indexedMap chip scores)
+        , pickArrow
         , if open.editing == Nothing then
             controls "Save end"
 
@@ -1873,7 +2007,9 @@ scorecardCard screen open record =
             Scorecard.arrowCount record.scorecard
 
         mixed =
-            List.length (spots record) > 1
+            { spots = List.length (spots record) > 1
+            , arrows = List.length (Rounds.arrowsUsed { record | currentEnd = [] }) > 1
+            }
 
         canEdit =
             not record.finished && open.editing == Nothing
@@ -1944,9 +2080,10 @@ endColumns attributes { number, scores, sum, running } =
 
 
 {-| Tapping an end opens it on the target, if it was saved with positions and no
-other end is open. In a round with `mixed` targets or distances each end tells its own.
+other end is open. In a round with `mixed` targets, distances or arrows each end tells
+its own.
 -}
-endRow : Screen -> OpenRound -> Bool -> Bool -> Int -> End -> Int -> Element Msg
+endRow : Screen -> OpenRound -> { spots : Bool, arrows : Bool } -> Bool -> Int -> End -> Int -> Element Msg
 endRow screen open mixed canEdit endNumber end running =
     let
         isOpen =
@@ -1966,8 +2103,13 @@ endRow screen open mixed canEdit endNumber end running =
                     column [ width fill, spacing 4 ]
                         [ wrappedRow [ width fill, spacing 3 ]
                             (List.map (.score >> Just >> Ui.scoreChip chipSize end.rules.face) end.entries)
-                        , if mixed then
+                        , if mixed.spots then
                             Ui.muted (Target.describe end.rules)
+
+                          else
+                            none
+                        , if mixed.arrows then
+                            Ui.muted (countArrows (List.map .arrow end.entries))
 
                           else
                             none
@@ -1988,7 +2130,7 @@ endRow screen open mixed canEdit endNumber end running =
                     Ui.colors.surface
             ]
     in
-    if canEdit && Scorecard.positions end /= Nothing then
+    if canEdit && Scorecard.placed end /= Nothing then
         Input.button
             (attributes
                 ++ [ mouseOver [ Background.color Ui.colors.page ]

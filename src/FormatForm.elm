@@ -311,7 +311,7 @@ arrowRulesCard partTypes typed =
             ]
         , column [ width fill, spacing 20 ] (List.map allowedOption ArrowPart.parts)
         , Ui.muted "You can add more types under Your arrows."
-        , Ui.option "Changing arrows after the first end"
+        , Ui.option "Mixing types of arrows in the round"
             [ Ui.choice (not typed.sameAllRound) (ChangedArrowRules { typed | sameAllRound = False }) "Allowed"
             , Ui.choice typed.sameAllRound (ChangedArrowRules { typed | sameAllRound = True }) "Not allowed"
             ]
