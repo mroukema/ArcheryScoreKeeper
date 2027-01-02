@@ -1552,12 +1552,12 @@ arrowForm model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Diameter in mm")
             }
-        , Ui.option "Shaft length"
+        , Ui.option "Length"
             (Input.text (width (px 100) :: Ui.decimalInputStyle)
                 { onChange = \length -> EditedArrow (Just { draft | length = length })
                 , text = draft.length
                 , placeholder = Nothing
-                , label = Input.labelHidden "Shaft length"
+                , label = Input.labelHidden "Length"
                 }
                 :: List.map
                     (\unit -> Ui.choice (draft.lengthUnit == unit) (EditedArrow (Just { draft | lengthUnit = unit })) (ArrowLength.unitName unit))
