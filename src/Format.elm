@@ -1,10 +1,10 @@
-module Format exposing (ArrowRule(..), Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
+module Format exposing (Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
 
 {-| Prescribed rounds: how many ends of how many arrows, on which targets and
 from which distances.
 -}
 
-import ArrowType exposing (ArrowType)
+import ArrowRules exposing (ArrowRules)
 import Distance exposing (Distance, Unit(..))
 import Target exposing (Face(..), Rules)
 
@@ -14,17 +14,8 @@ import Target exposing (Face(..), Rules)
 type alias Format =
     { name : String
     , stages : List Stage
-    , arrowRule : ArrowRule
+    , arrowRules : ArrowRules
     }
-
-
-{-| Which type of arrows may be used: any, any but the same for the whole round,
-or only this one.
--}
-type ArrowRule
-    = AnyArrows
-    | FixedOnceStarted
-    | Only ArrowType
 
 
 {-| A number of ends that are all the same. Without a distance in the rules it
@@ -53,7 +44,7 @@ builtIn : List Format
 builtIn =
     let
         free name stages =
-            Format name stages AnyArrows
+            Format name stages ArrowRules.any
 
         on face distance =
             { face = face, innerX = False, distance = distance }
@@ -133,13 +124,7 @@ describe format =
     let
         end =
             ("maximum " ++ String.fromInt (maxScore format))
-                :: (case format.arrowRule of
-                        Only arrow ->
-                            [ "only with " ++ ArrowType.toString arrow ++ " arrows" ]
-
-                        _ ->
-                            []
-                   )
+                :: Maybe.withDefault [] (Maybe.map List.singleton (ArrowRules.describe format.arrowRules))
     in
     String.join ", " <|
         case format.stages of

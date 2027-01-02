@@ -3,13 +3,14 @@ module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, vie
 {-| The form to put together a prescribed round.
 -}
 
-import ArrowType exposing (ArrowType)
+import ArrowRules exposing (ArrowRules)
+import ArrowType
 import DistanceField
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Format exposing (ArrowRule(..), Format, Stage)
+import Format exposing (Format, Stage)
 import Target exposing (Rules)
 import Ui
 
@@ -20,7 +21,16 @@ type alias Model =
     { name : String
     , parts : List Part
     , open : Int
-    , arrowRule : ArrowRule
+    , arrows : TypedArrowRules
+    }
+
+
+{-| The diameters can be left empty.
+-}
+type alias TypedArrowRules =
+    { minDiameter : String
+    , maxDiameter : String
+    , sameAllRound : Bool
     }
 
 
@@ -41,7 +51,7 @@ type Msg
     | Added
     | Removed
     | MovedUp
-    | ChoseArrowRule ArrowRule
+    | ChangedArrowRules TypedArrowRules
 
 
 blank : Model
@@ -55,7 +65,7 @@ blank =
           }
         ]
     , open = 0
-    , arrowRule = AnyArrows
+    , arrows = typeArrowRules ArrowRules.any
     }
 
 
@@ -73,8 +83,41 @@ fromFormat format =
             )
             format.stages
     , open = 0
-    , arrowRule = format.arrowRule
+    , arrows = typeArrowRules format.arrowRules
     }
+
+
+typeArrowRules : ArrowRules -> TypedArrowRules
+typeArrowRules rules =
+    let
+        typed =
+            Maybe.map String.fromFloat >> Maybe.withDefault ""
+    in
+    { minDiameter = typed rules.minDiameter
+    , maxDiameter = typed rules.maxDiameter
+    , sameAllRound = rules.sameAllRound
+    }
+
+
+toArrowRules : TypedArrowRules -> Result String ArrowRules
+toArrowRules typed =
+    let
+        limit diameter =
+            if String.trim diameter == "" then
+                Ok Nothing
+
+            else
+                Result.map Just (ArrowType.parseDiameter diameter)
+
+        check least most =
+            if Maybe.withDefault False (Maybe.map2 (>) least most) then
+                Err "The thinnest arrows cannot be thicker than the thickest."
+
+            else
+                Ok (ArrowRules least most typed.sameAllRound)
+    in
+    Result.map2 check (limit typed.minDiameter) (limit typed.maxDiameter)
+        |> Result.andThen identity
 
 
 update : Msg -> Model -> Model
@@ -93,8 +136,8 @@ update msg model =
         Named name ->
             { model | name = name }
 
-        ChoseArrowRule rule ->
-            { model | arrowRule = rule }
+        ChangedArrowRules arrows ->
+            { model | arrows = arrows }
 
         Opened index ->
             { model | open = index }
@@ -135,20 +178,22 @@ toFormat model =
         stages =
             List.filterMap toStage model.parts
 
-        format =
-            Format (String.trim model.name) stages model.arrowRule
+        ends =
+            List.sum (List.map .ends stages)
     in
-    if format.name == "" then
+    if String.trim model.name == "" then
         Err "Give the round a name to save it."
 
     else if List.length stages < List.length model.parts then
         Err "Correct the numbers to save it."
 
-    else if Format.endCount format > Format.maxEnds then
-        Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt (Format.endCount format) ++ ".")
+    else if ends > Format.maxEnds then
+        Err ("A round can have up to " ++ String.fromInt Format.maxEnds ++ " ends. This one has " ++ String.fromInt ends ++ ".")
 
     else
-        Ok format
+        toArrowRules model.arrows
+            |> Result.mapError (\_ -> "Correct the arrow diameters to save it.")
+            |> Result.map (Format (String.trim model.name) stages)
 
 
 toStage : Part -> Maybe Stage
@@ -176,10 +221,8 @@ number most typed =
             )
 
 
-{-| The arrows are the ones to choose from, with the shooter's default first.
--}
-view : List ArrowType -> Model -> Element Msg
-view arrows model =
+view : Model -> Element Msg
+view model =
     let
         single =
             List.length model.parts == 1
@@ -205,7 +248,7 @@ view arrows model =
                 model.parts
             ++ [ Ui.muted "For a mix of targets or distances, add more parts."
                , Ui.button Added "Add another part"
-               , arrowRuleCard arrows model.arrowRule
+               , arrowRulesCard model.arrows
                , Ui.muted <|
                     case toFormat model of
                         Ok format ->
@@ -217,48 +260,35 @@ view arrows model =
         )
 
 
-arrowRuleCard : List ArrowType -> ArrowRule -> Element Msg
-arrowRuleCard arrows rule =
+arrowRulesCard : TypedArrowRules -> Element Msg
+arrowRulesCard typed =
     let
-        ( only, choices ) =
-            case rule of
-                Only arrow ->
-                    ( Just arrow
-                    , if List.member arrow arrows then
-                        arrows
-
-                      else
-                        -- Changed or deleted since the round was made.
-                        arrow :: arrows
-                    )
-
-                _ ->
-                    ( Nothing, arrows )
+        diameterInput label value change =
+            Input.text (width (px 90) :: Ui.decimalInputStyle)
+                { onChange = change >> ChangedArrowRules
+                , text = value
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.size 14, Font.color Ui.colors.muted ] (text label)
+                }
     in
-    Ui.card []
-        [ Ui.option "Type of arrows"
-            [ Ui.choice (rule == AnyArrows) (ChoseArrowRule AnyArrows) "Any"
-            , Ui.choice (rule == FixedOnceStarted) (ChoseArrowRule FixedOnceStarted) "Same all round"
-            , Ui.choice (only /= Nothing)
-                (ChoseArrowRule (Only (Maybe.withDefault (Maybe.withDefault ArrowType.standard (List.head arrows)) only)))
-                "Only one type"
+    Ui.card [ spacing 20 ]
+        [ column [ width fill, spacing 8 ]
+            [ el [ Font.semiBold ] (text "Allowed arrow diameter in mm")
+            , wrappedRow [ spacing 12 ]
+                [ diameterInput "Thinnest" typed.minDiameter (\value -> { typed | minDiameter = value })
+                , diameterInput "Thickest" typed.maxDiameter (\value -> { typed | maxDiameter = value })
+                ]
+            , case toArrowRules typed of
+                Err problem ->
+                    paragraph [ Font.size 14, Font.color Ui.colors.danger, Region.announce ] [ text problem ]
+
+                Ok _ ->
+                    Ui.muted "Leave empty for no limit."
             ]
-        , Ui.muted <|
-            case rule of
-                AnyArrows ->
-                    "The shooter can change arrows during the round."
-
-                FixedOnceStarted ->
-                    "The shooter chooses, but cannot change after the first end."
-
-                Only _ ->
-                    "The round can only be shot with these arrows:"
-        , if only == Nothing then
-            none
-
-          else
-            wrappedRow [ width fill, spacing 8 ]
-                (List.map (\arrow -> Ui.choice (only == Just arrow) (ChoseArrowRule (Only arrow)) (ArrowType.toString arrow)) choices)
+        , Ui.option "Changing arrows after the first end"
+            [ Ui.choice (not typed.sameAllRound) (ChangedArrowRules { typed | sameAllRound = False }) "Allowed"
+            , Ui.choice typed.sameAllRound (ChangedArrowRules { typed | sameAllRound = True }) "Not allowed"
+            ]
         ]
 
 

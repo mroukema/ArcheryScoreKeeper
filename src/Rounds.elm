@@ -1,14 +1,15 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, arrowChoices, arrowLimit, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowsAreOpen, changeArrows, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
 format.
 -}
 
+import ArrowRules
 import ArrowType exposing (ArrowType)
 import Decoding
 import Dict exposing (Dict)
-import Format exposing (ArrowRule(..), Format, Stage)
+import Format exposing (Format, Stage)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Scorecard exposing (End, Scorecard)
@@ -93,8 +94,7 @@ arrowChoices store =
         ++ [ ArrowType.standard ]
 
 
-{-| The rules are for the first end of a free shoot. The arrow is used unless the
-round prescribes another.
+{-| The rules are for the first end of a free shoot.
 -}
 new : Posix -> Rules -> ArrowType -> Kind -> Record
 new now rules arrow kind =
@@ -112,18 +112,7 @@ new now rules arrow kind =
             Prescribed _ ->
                 nextRules kind 1 { rules | distance = Nothing }
     , currentEnd = []
-    , arrow =
-        case kind of
-            Prescribed { arrowRule } ->
-                case arrowRule of
-                    Only prescribed ->
-                        prescribed
-
-                    _ ->
-                        arrow
-
-            Free ->
-                arrow
+    , arrow = arrow
     }
 
 
@@ -131,22 +120,24 @@ new now rules arrow kind =
 -}
 arrowsAreOpen : Record -> Bool
 arrowsAreOpen record =
-    case record.kind of
+    not record.finished
+        && (case record.kind of
+                Free ->
+                    True
+
+                Prescribed { arrowRules } ->
+                    not arrowRules.sameAllRound || Dict.isEmpty record.scorecard
+           )
+
+
+allowsArrow : Kind -> ArrowType -> Bool
+allowsArrow kind arrow =
+    case kind of
         Free ->
-            not record.finished
+            True
 
-        Prescribed { arrowRule } ->
-            not record.finished
-                && (case arrowRule of
-                        AnyArrows ->
-                            True
-
-                        FixedOnceStarted ->
-                            Dict.isEmpty record.scorecard
-
-                        Only _ ->
-                            False
-                   )
+        Prescribed { arrowRules } ->
+            ArrowRules.allows arrowRules arrow
 
 
 {-| A round has one type of arrow, so all its ends are scored again.
@@ -367,40 +358,7 @@ encodeFormat format =
     Encode.object
         [ ( "name", Encode.string format.name )
         , ( "stages", Encode.list encodeStage format.stages )
-        , ( "arrowRule", encodeArrowRule format.arrowRule )
-        ]
-
-
-encodeArrowRule : ArrowRule -> Encode.Value
-encodeArrowRule rule =
-    case rule of
-        AnyArrows ->
-            Encode.string "any"
-
-        FixedOnceStarted ->
-            Encode.string "fixedOnceStarted"
-
-        Only arrow ->
-            ArrowType.encode arrow
-
-
-arrowRuleDecoder : Decoder ArrowRule
-arrowRuleDecoder =
-    Decode.oneOf
-        [ Decode.map Only ArrowType.decoder
-        , Decode.string
-            |> Decode.andThen
-                (\name ->
-                    case name of
-                        "any" ->
-                            Decode.succeed AnyArrows
-
-                        "fixedOnceStarted" ->
-                            Decode.succeed FixedOnceStarted
-
-                        _ ->
-                            Decode.fail ("Unknown arrow rule " ++ name)
-                )
+        , ( "arrowRules", ArrowRules.encode format.arrowRules )
         ]
 
 
@@ -513,7 +471,7 @@ formatDecoder =
     Decode.map3 Format
         (Decode.field "name" Decode.string)
         (Decode.field "stages" (Decode.list stageDecoder))
-        (Decoding.optional "arrowRule" arrowRuleDecoder AnyArrows)
+        (Decoding.optional "arrowRules" ArrowRules.decoder ArrowRules.any)
         |> Decode.andThen
             (\format ->
                 if Format.endCount format >= 1 && Format.endCount format <= Format.maxEnds then
@@ -573,7 +531,7 @@ idDecoder =
 -}
 version2FormatDecoder : Decoder Format
 version2FormatDecoder =
-    Decode.map2 (\name stage -> Format name [ stage ] AnyArrows)
+    Decode.map2 (\name stage -> Format name [ stage ] ArrowRules.any)
         (Decode.field "name" Decode.string)
         stageDecoder
 

@@ -15,7 +15,7 @@ import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Format exposing (ArrowRule(..), Format)
+import Format exposing (Format)
 import FormatForm
 import Html exposing (Html)
 import Ports
@@ -377,7 +377,7 @@ update msg model =
 
         CreatedRound kind now ->
             -- A double tap should not start two rounds.
-            if model.page == NewRound then
+            if model.page == NewRound && Rounds.allowsArrow kind (nextArrow model) then
                 let
                     record =
                         Rounds.new now (lastFreeRules model.store) (nextArrow model) kind
@@ -487,7 +487,7 @@ update msg model =
         ChoseArrow arrow ->
             withRound model <|
                 \open record ->
-                    if Rounds.arrowsAreOpen record && open.editing == Nothing then
+                    if Rounds.arrowsAreOpen record && Rounds.allowsArrow record.kind arrow && open.editing == Nothing then
                         saveRecord (Rounds.changeArrows arrow record)
                             { model | page = RoundPage { open | currentEnd = CurrentEnd.withRadius open.rules (ArrowType.radius arrow) open.currentEnd } }
 
@@ -1164,12 +1164,9 @@ arrowForm model draft =
 
 {-| The arrow in use is a choice too if it is no longer one of the user's.
 -}
-arrowOption : Store -> (ArrowType -> Msg) -> ArrowType -> Element Msg
-arrowOption store toMsg used =
+arrowOption : List ArrowType -> (ArrowType -> Msg) -> ArrowType -> Element Msg
+arrowOption known toMsg used =
     let
-        known =
-            Rounds.arrowChoices store
-
         choices =
             if List.member used known then
                 known
@@ -1196,7 +1193,7 @@ newRoundPage model =
         [ backLink "#" "Home"
         , title "New round"
         , Ui.card []
-            [ arrowOption model.store ChoseArrowForNext (nextArrow model)
+            [ arrowOption (Rounds.arrowChoices model.store) ChoseArrowForNext (nextArrow model)
             , arrowsLink
             ]
         , Ui.card []
@@ -1214,19 +1211,24 @@ newRoundPage model =
                     none
                 , Ui.linkButton buildUrl "Create a prescribed round"
                 ]
-                :: List.map (\{ id, format } -> formatRow (Just id) format) custom
+                :: List.map (\{ id, format } -> formatRow (nextArrow model) (Just id) format) custom
             )
         , Ui.card [ padding 0, spacing 0, Element.clip ]
             (el [ padding 12 ] (Ui.heading "Ready-made rounds")
-                :: List.map (formatRow Nothing) Format.builtIn
+                :: List.map (formatRow (nextArrow model) Nothing) Format.builtIn
             )
         ]
 
 
-{-| The user's own have an id, and can be changed.
+{-| The user's own have an id, and can be changed. It can only be started with
+arrows it allows.
 -}
-formatRow : Maybe String -> Format -> Element Msg
-formatRow customId format =
+formatRow : ArrowType -> Maybe String -> Format -> Element Msg
+formatRow arrow customId format =
+    let
+        allowed =
+            Rounds.allowsArrow (Prescribed format) arrow
+    in
     row
         [ width fill
         , padding 12
@@ -1237,6 +1239,12 @@ formatRow customId format =
         [ column [ width fill, spacing 6 ]
             [ paragraph [ Font.semiBold ] [ text format.name ]
             , Ui.muted (Format.describe format)
+            , if allowed then
+                none
+
+              else
+                paragraph [ Font.size 14, Font.color Ui.colors.danger ]
+                    [ text ("Not with " ++ ArrowType.toString arrow ++ ". Choose other arrows above.") ]
             ]
         , case customId of
             Just id ->
@@ -1245,7 +1253,11 @@ formatRow customId format =
 
             Nothing ->
                 none
-        , Ui.labelledButton ("Start " ++ format.name) (StartedRound (Prescribed format)) "Start"
+        , if allowed then
+            Ui.labelledButton ("Start " ++ format.name) (StartedRound (Prescribed format)) "Start"
+
+          else
+            none
         ]
 
 
@@ -1259,7 +1271,7 @@ buildPage model draft =
 
             else
                 "Edit prescribed round"
-        , Element.map FormMsg (FormatForm.view (Rounds.defaultArrow model.store :: List.filter ((/=) (Rounds.defaultArrow model.store)) (Rounds.arrowChoices model.store)) draft.form)
+        , Element.map FormMsg (FormatForm.view draft.form)
         , case FormatForm.toFormat draft.form of
             Ok format ->
                 Ui.primaryButton (SavedFormat format) "Save prescribed round"
@@ -1326,8 +1338,8 @@ roundPage screen model open record =
                     "Arrows: "
                         ++ ArrowType.toString record.arrow
                         ++ (case record.kind of
-                                Prescribed { arrowRule } ->
-                                    if arrowRule /= AnyArrows && not (Rounds.arrowsAreOpen record) && not record.finished then
+                                Prescribed _ ->
+                                    if not (Rounds.arrowsAreOpen record) && not record.finished then
                                         " (fixed for this round)"
 
                                     else
@@ -1487,7 +1499,7 @@ setupCard store open record typed =
                 none
         , if Rounds.arrowsAreOpen record && open.editing == Nothing then
             column [ width fill, spacing 8 ]
-                [ arrowOption store ChoseArrow record.arrow
+                [ arrowOption (List.filter (Rounds.allowsArrow record.kind) (Rounds.arrowChoices store)) ChoseArrow record.arrow
                 , Ui.muted "These are used for the whole round. If you change them, the ends you saved are scored again."
                 ]
 
