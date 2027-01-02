@@ -1,4 +1,4 @@
-module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, placed, placedDecoder, rulesDecoder, total, useForAll, xCount)
+module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
@@ -59,16 +59,24 @@ fromEnds =
 -}
 useForAll : ArrowType -> Scorecard -> Scorecard
 useForAll arrow =
-    let
-        change rules entry =
-            case entry.pos of
-                Just pos ->
-                    { entry | arrow = arrow, score = (Target.scoreArrow rules (ArrowType.at pos arrow)).score }
+    Dict.map (\_ end -> { end | entries = List.map (\entry -> rescore end.rules { entry | arrow = arrow }) end.entries })
 
-                Nothing ->
-                    { entry | arrow = arrow }
-    in
-    Dict.map (\_ end -> { end | entries = List.map (change end.rules) end.entries })
+
+rescore : Rules -> Entry -> Entry
+rescore rules entry =
+    case entry.pos of
+        Just pos ->
+            { entry | score = (Target.scoreArrow rules (Target.place rules pos entry.arrow)).score }
+
+        Nothing ->
+            entry
+
+
+{-| The same arrows, scored by other rules.
+-}
+withRules : Rules -> End -> End
+withRules rules end =
+    End rules (List.map (rescore rules) end.entries)
 
 
 {-| For changes that make no difference to the scores.
@@ -138,6 +146,7 @@ encodeRules rules =
     [ ( "target", Encode.string (faceId rules.face) )
     , ( "innerX", Encode.bool rules.innerX )
     , ( "distance", Maybe.withDefault Encode.null (Maybe.map Distance.encode rules.distance) )
+    , ( "size", Maybe.withDefault Encode.null (Maybe.map Encode.float rules.size) )
     ]
 
 
@@ -192,10 +201,11 @@ endDecoder arrowDecoder =
 
 rulesDecoder : Decoder Rules
 rulesDecoder =
-    Decode.map3 Rules
+    Decode.map4 Rules
         (Decode.field "target" faceDecoder)
         (Decode.field "innerX" Decode.bool)
         distanceDecoder
+        (Decoding.optional "size" (Decode.nullable sizeDecoder) Nothing)
 
 
 {-| Earlier versions did not have it.
@@ -203,6 +213,19 @@ rulesDecoder =
 distanceDecoder : Decoder (Maybe Distance)
 distanceDecoder =
     Decoding.optional "distance" (Decode.nullable Distance.decoder) Nothing
+
+
+sizeDecoder : Decoder Float
+sizeDecoder =
+    Decode.float
+        |> Decode.andThen
+            (\size ->
+                if Target.isPossibleSize size then
+                    Decode.succeed size
+
+                else
+                    Decode.fail "Unexpected size"
+            )
 
 
 faceDecoder : Decoder Face

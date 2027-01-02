@@ -1,4 +1,4 @@
-module ArrowType exposing (ArrowType, Placed, at, decoder, describe, encode, fromTyped, parseDiameter, radius, standard, toString)
+module ArrowType exposing (ArrowType, Placed, decoder, describe, encode, fromTyped, parseDiameter, standard, toString)
 
 {-| The arrows a shooter uses. The diameter matters for touching a line,
 the rest only for the rules of a round.
@@ -9,7 +9,7 @@ import ArrowPart exposing (Part(..), PartType)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import Types exposing (ArrowSpec, FloatPosition)
+import Types exposing (FloatPosition)
 
 
 {-| The diameter is in millimetres.
@@ -44,20 +44,6 @@ standard =
     , tip = Nothing
     , fletching = Nothing
     }
-
-
-{-| In target units. These are 5 mm, as on a ten ring target of 40 cm.
--}
-radius : ArrowType -> Float
-radius { diameter } =
-    diameter / 2 / 5
-
-
-{-| As it is drawn and scored.
--}
-at : FloatPosition -> ArrowType -> ArrowSpec
-at pos arrow =
-    ArrowSpec (radius arrow) pos
 
 
 toString : ArrowType -> String

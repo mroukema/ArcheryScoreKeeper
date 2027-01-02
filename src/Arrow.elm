@@ -12,7 +12,7 @@ selectionHighlight radius =
     [ Svg.circle
         [ cx "0"
         , cy "0"
-        , r (radius * 1.65 |> fromFloat)
+        , r (max 1 (radius * 1.65) |> fromFloat)
         , fill "blue"
         , opacity ".4"
         , id "selectedHighlight"
@@ -45,16 +45,29 @@ arrowBase radius =
         -- The cross stays inside the thinnest arrows.
         reach =
             fromFloat (radius * 0.46)
+
+        line =
+            strokeWidth (fromFloat (min 0.1 (radius * 0.32)))
+
+        -- On a large target an arrow can be too small to see.
+        marker =
+            if radius < 0.3 then
+                [ Svg.circle [ cx "0", cy "0", r "0.7", fill "white", opacity "0.5" ] []
+                , Svg.circle [ cx "0", cy "0", r "0.7", fill "none", stroke "black", strokeWidth "0.1" ] []
+                ]
+
+            else
+                []
     in
-    [ Svg.circle
+    marker ++ [ Svg.circle
         [ cx "0"
         , cy "0"
         , r (fromFloat radius)
         , fill "white"
         , stroke "black"
-        , strokeWidth (fromFloat 0.1)
+        , line
         , id "arrowCircle"
         ]
         []
-    , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke "black", strokeWidth "0.1", id "Center" ] []
+    , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke "black", line, id "Center" ] []
     ]

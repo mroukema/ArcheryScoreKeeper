@@ -12,6 +12,7 @@ import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
 import Format exposing (Format, Stage)
+import SizeField
 import Target exposing (Rules)
 import Ui
 
@@ -38,11 +39,13 @@ type alias TypedArrowRules =
     }
 
 
-{-| A stage with its numbers as typed. The distance in the rules is not used.
+{-| A stage with its numbers as typed. The distance and size in the
+rules are not used.
 -}
 type alias Part =
     { rules : Rules
     , distance : DistanceField.Model
+    , size : String
     , ends : String
     , arrows : String
     }
@@ -64,6 +67,7 @@ blank =
     , parts =
         [ { rules = Target.defaultRules
           , distance = DistanceField.fromDistance Nothing
+          , size = ""
           , ends = "10"
           , arrows = "3"
           }
@@ -81,6 +85,7 @@ fromFormat format =
             (\stage ->
                 { rules = stage.rules
                 , distance = DistanceField.fromDistance stage.rules.distance
+                , size = SizeField.fromSize stage.rules.size
                 , ends = String.fromInt stage.ends
                 , arrows = String.fromInt stage.arrows
                 }
@@ -203,14 +208,24 @@ toFormat model =
             |> Result.map (Format (String.trim model.name) stages)
 
 
+changeFace : Target.Face -> Part -> Part
+changeFace face part =
+    if part.rules.face == face then
+        part
+
+    else
+        { part | rules = Target.changeFace face part.rules, size = SizeField.fromSize (Target.usualSize face) }
+
+
 toStage : Part -> Maybe Stage
 toStage part =
     let
         rules =
             part.rules
     in
-    Maybe.map3 (\distance -> Stage { rules | distance = distance })
+    Maybe.map4 (\distance size -> Stage { rules | distance = distance, size = size })
         (Result.toMaybe (DistanceField.toDistance part.distance))
+        (Result.toMaybe (SizeField.toSize part.size))
         (number Format.maxEnds part.ends)
         (number Format.maxArrows part.arrows)
 
@@ -355,9 +370,10 @@ openPartCard single index part =
             Ui.heading (partName index)
         , Ui.option "Target"
             (List.map
-                (\face -> Ui.choice (rules.face == face) (Changed { part | rules = { rules | face = face } }) (Target.faceName face))
+                (\face -> Ui.choice (rules.face == face) (Changed (changeFace face part)) (Target.faceName face))
                 Target.faces
             )
+        , SizeField.view (\size -> Changed { part | size = size }) "Leave it empty to choose the size when shooting." rules.face part.size
         , column [ width fill, spacing 8 ]
             [ DistanceField.view (\distance -> Changed { part | distance = distance }) part.distance
             , Ui.muted "Leave it empty to choose the distance when shooting."

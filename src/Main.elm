@@ -23,6 +23,7 @@ import Html exposing (Html)
 import Ports
 import Rounds exposing (CustomArrow, CustomFormat, Kind(..), Record, Store)
 import Scorecard exposing (End)
+import SizeField
 import Target exposing (Face, Rules)
 import Task
 import Time exposing (Posix)
@@ -116,7 +117,9 @@ type Msg
     | ChoseRules Rules
     | ToggledSetup
     | TypedDistance DistanceField.Model
+    | TypedSize String
     | UsedDistanceForAll Distance
+    | UsedSizeForAll Float
     | Viewed Spot
     | RemovedArrow
     | ChoseArrowForNext ArrowType
@@ -228,16 +231,25 @@ type alias OpenRound =
     , rules : Rules
     , currentEnd : CurrentEnd.Model
     , editing : Maybe Editing
-    , setup : Maybe DistanceField.Model
+    , setup : Maybe Setup
     , viewing : Maybe Spot
     }
 
 
-{-| A target at a distance.
+{-| The distance and size as typed.
+-}
+type alias Setup =
+    { distance : DistanceField.Model
+    , size : String
+    }
+
+
+{-| A target of a size at a distance.
 -}
 type alias Spot =
     { face : Face
     , distance : Maybe Distance
+    , size : Maybe Float
     }
 
 
@@ -467,8 +479,16 @@ update msg model =
         ChoseRules rules ->
             withRound model <|
                 \open record ->
+                    let
+                        setup =
+                            if rules.face == open.rules.face then
+                                open.setup
+
+                            else
+                                Maybe.map (\typed -> { typed | size = SizeField.fromSize rules.size }) open.setup
+                    in
                     if record.kind == Free then
-                        saveCurrentEnd { open | rules = rules, currentEnd = CurrentEnd.rescore rules open.currentEnd } record model
+                        saveCurrentEnd { open | rules = rules, setup = setup, currentEnd = CurrentEnd.rescore rules open.currentEnd } record model
 
                     else
                         ( model, Cmd.none )
@@ -482,7 +502,7 @@ update msg model =
                                 { open
                                     | setup =
                                         if open.setup == Nothing then
-                                            Just (DistanceField.fromDistance open.rules.distance)
+                                            Just { distance = DistanceField.fromDistance open.rules.distance, size = SizeField.fromSize open.rules.size }
 
                                         else
                                             Nothing
@@ -504,10 +524,39 @@ update msg model =
                                 |> Result.withDefault rules.distance
                     in
                     if Rounds.distanceIsOpen record.kind (shownEnd open record) then
-                        saveCurrentEnd { open | setup = Just typed, rules = { rules | distance = distance } } record model
+                        saveCurrentEnd { open | setup = Maybe.map (\setup -> { setup | distance = typed }) open.setup, rules = { rules | distance = distance } } record model
 
                     else
                         ( model, Cmd.none )
+
+        TypedSize typed ->
+            withRound model <|
+                \open record ->
+                    let
+                        previous =
+                            open.rules
+
+                        -- Keep the last good size until this is one too.
+                        rules =
+                            { previous | size = SizeField.toSize typed |> Result.withDefault previous.size }
+                    in
+                    if Rounds.sizeIsOpen record.kind (shownEnd open record) then
+                        saveCurrentEnd
+                            { open
+                                | setup = Maybe.map (\setup -> { setup | size = typed }) open.setup
+                                , rules = rules
+                                , currentEnd = CurrentEnd.rescore rules open.currentEnd
+                            }
+                            record
+                            model
+
+                    else
+                        ( model, Cmd.none )
+
+        UsedSizeForAll size ->
+            withRound model <|
+                \open record ->
+                    saveRecord { record | scorecard = Dict.map (setSize record.kind open.rules.face size) record.scorecard } model
 
         UsedDistanceForAll distance ->
             withRound model <|
@@ -836,6 +885,21 @@ nextArrow model =
     Maybe.withDefault (Rounds.defaultArrow model.store) model.arrow
 
 
+{-| The ends on this target are scored again. A prescribed size stays as it is.
+-}
+setSize : Kind -> Face -> Float -> Int -> End -> End
+setSize kind face size endNumber end =
+    let
+        rules =
+            end.rules
+    in
+    if rules.face == face && Rounds.sizeIsOpen kind endNumber then
+        Scorecard.withRules { rules | size = Just size } end
+
+    else
+        end
+
+
 {-| A prescribed distance stays as it is.
 -}
 setDistance : Kind -> Distance -> Int -> End -> End
@@ -1149,7 +1213,7 @@ roundLink zone record =
                             Ui.muted (Target.describe spot)
 
                         ( Free, _ :: _ ) ->
-                            Ui.muted "Several targets or distances"
+                            Ui.muted "Several targets, sizes or distances"
 
                         _ ->
                             none
@@ -1475,14 +1539,14 @@ newRoundPage model =
             ]
         , Ui.card []
             [ Ui.heading "Free shoot"
-            , Ui.muted "Any number of ends, with as many arrows as you like. You can change the target and distance between ends."
+            , Ui.muted "Any number of ends, with as many arrows as you like. You can change the target, its size and the distance between ends."
             , Ui.primaryButton (StartedRound Free) "Start free shoot"
             ]
         , Ui.card [ padding 0, spacing 0, Element.clip ]
             (column [ width fill, padding 12, spacing 12 ]
                 [ Ui.heading "Your prescribed rounds"
                 , if List.isEmpty custom then
-                    Ui.muted "Set the targets, distances, ends and arrows of a round once, then start it from here."
+                    Ui.muted "Set the targets, sizes, distances, ends and arrows of a round once, then start it from here."
 
                   else
                     none
@@ -1651,13 +1715,21 @@ roundPage screen model open record =
 
         canSetUp =
             Rounds.distanceIsOpen record.kind (shownEnd open record)
+                || Rounds.sizeIsOpen record.kind (shownEnd open record)
                 || (Rounds.arrowsAreOpen record && open.editing == Nothing)
 
         aboveTarget =
             el [ width fill, paddingXY 12 0 ] <|
                 if not done then
                     row [ width fill, spacing 12 ]
-                        [ paragraph [ Font.size 18, Font.semiBold ] [ text (Target.describe open.rules) ]
+                        [ column [ width fill, spacing 4 ]
+                            [ paragraph [ Font.size 18, Font.semiBold ] [ text (Target.describe open.rules) ]
+                            , if open.rules.size == Nothing && open.setup == Nothing then
+                                Ui.muted (noSize open.rules.face)
+
+                              else
+                                none
+                            ]
                         , if canSetUp then
                             Ui.button ToggledSetup <|
                                 if open.setup /= Nothing then
@@ -1728,10 +1800,15 @@ roundPage screen model open record =
             ]
 
 
+noSize : Face -> String
+noSize face =
+    "No size set. Lines are called as if it is " ++ Target.sizeToString (Target.assumedSize face) ++ "."
+
+
 {-| To change what the end on the target is shot on. A prescribed round may
-leave only the distance or the arrows.
+leave only some of it.
 -}
-setupCard : Store -> OpenRound -> Record -> DistanceField.Model -> Element Msg
+setupCard : Store -> OpenRound -> Record -> Setup -> Element Msg
 setupCard store open record typed =
     let
         rules =
@@ -1740,6 +1817,12 @@ setupCard store open record typed =
         distanceOpen =
             Rounds.distanceIsOpen record.kind (shownEnd open record)
 
+        sizeOpen =
+            Rounds.sizeIsOpen record.kind (shownEnd open record)
+
+        otherSizes =
+            Dict.filter (\endNumber end -> end.rules.face == rules.face && Rounds.sizeIsOpen record.kind endNumber && end.rules.size /= rules.size) record.scorecard
+
         others =
             Dict.filter (\endNumber end -> Rounds.distanceIsOpen record.kind endNumber && end.rules.distance /= rules.distance) record.scorecard
     in
@@ -1747,14 +1830,27 @@ setupCard store open record typed =
         [ if record.kind == Free then
             Ui.option "Target"
                 (List.map
-                    (\face -> Ui.choice (rules.face == face) (ChoseRules { rules | face = face }) (Target.faceName face))
+                    (\face -> Ui.choice (rules.face == face) (ChoseRules (Target.changeFace face rules)) (Target.faceName face))
                     Target.faces
                 )
 
           else
             none
+        , if sizeOpen then
+            SizeField.view TypedSize
+                (if rules.size == Nothing then
+                    noSize rules.face
+
+                 else
+                    "This decides how large your arrows are on the target, and so which lines they touch."
+                )
+                rules.face
+                typed.size
+
+          else
+            none
         , if distanceOpen then
-            DistanceField.view TypedDistance typed
+            DistanceField.view TypedDistance typed.distance
 
           else
             none
@@ -1763,7 +1859,7 @@ setupCard store open record typed =
 
           else
             none
-        , if not distanceOpen then
+        , if not (distanceOpen || sizeOpen) then
             none
 
           else if open.editing == Nothing then
@@ -1771,6 +1867,15 @@ setupCard store open record typed =
 
           else
             Ui.muted "This is used only for the end you are editing."
+        , case ( open.editing, rules.size, Dict.isEmpty otherSizes ) of
+            ( Nothing, Just size, False ) ->
+                column [ width fill, spacing 8 ]
+                    [ Ui.button (UsedSizeForAll size) ("Use " ++ Target.sizeToString size ++ " for earlier ends too")
+                    , Ui.muted "The earlier ends on this target are then scored again."
+                    ]
+
+            _ ->
+                none
         , case ( open.editing, rules.distance, Dict.isEmpty others ) of
             ( Nothing, Just distance, False ) ->
                 Ui.button (UsedDistanceForAll distance) ("Use " ++ Distance.toString distance ++ " for earlier ends too")
@@ -1799,8 +1904,8 @@ setupCard store open record typed =
 
 
 spotOf : Rules -> Spot
-spotOf { face, distance } =
-    { face = face, distance = distance }
+spotOf { face, distance, size } =
+    { face = face, distance = distance, size = size }
 
 
 {-| What the saved ends were shot on, each only once.
@@ -1826,7 +1931,7 @@ shotArrows spot record =
     Dict.values record.scorecard
         |> List.filter (\end -> spotOf end.rules == spot)
         |> List.concatMap .entries
-        |> List.filterMap (\{ pos, arrow } -> Maybe.map (\place -> Arrow.arrow [] False (ArrowType.at place arrow)) pos)
+        |> List.filterMap (\{ pos, arrow } -> Maybe.map (\place -> Arrow.arrow [] False (Target.place spot place arrow)) pos)
 
 
 {-| The types of arrows in the round, with the one for the next arrows unless

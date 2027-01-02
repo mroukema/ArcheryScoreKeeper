@@ -18,7 +18,7 @@ type alias Format =
     }
 
 
-{-| A number of ends that are all the same. Without a distance in the rules it
+{-| A number of ends that are all the same. Without a distance or size in the rules it
 is up to the shooter.
 -}
 type alias Stage =
@@ -47,7 +47,10 @@ builtIn =
             Format name stages ArrowRules.any
 
         on face distance =
-            { face = face, innerX = False, distance = distance }
+            { face = face, innerX = False, distance = distance, size = Target.usualSize face }
+
+        indoor =
+            { face = TenRing, innerX = False, distance = metres 18, size = Just 40 }
 
         metres amount =
             Just (Distance amount Metres)
@@ -55,8 +58,8 @@ builtIn =
         yards amount =
             Just (Distance amount Yards)
     in
-    [ free "WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 20 3 ]
-    , free "Half WA 18 m Indoor" [ Stage (on TenRing (metres 18)) 10 3 ]
+    [ free "WA 18 m Indoor" [ Stage indoor 20 3 ]
+    , free "Half WA 18 m Indoor" [ Stage indoor 10 3 ]
     , free "WA 720 Outdoor" [ Stage (on TenRing Nothing) 12 6 ]
     , free "Half WA 720 Outdoor" [ Stage (on TenRing Nothing) 6 6 ]
     , free "Field, 24 targets" [ Stage (on Field Nothing) 24 3 ]
@@ -137,7 +140,7 @@ describe format =
                         distinct (List.filterMap (.rules >> .distance) stages)
                 in
                 [ String.fromInt (endCount format) ++ " ends" ]
-                    ++ distinct (List.map (.rules >> .face >> Target.faceName) stages)
+                    ++ distinct (List.map (.rules >> Target.describeFace) stages)
                     ++ (if List.length distances > 3 then
                             [ String.fromInt (List.length distances) ++ " distances" ]
 

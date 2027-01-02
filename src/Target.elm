@@ -1,6 +1,7 @@
-module Target exposing (Face(..), Rules, defaultRules, describe, distance, elementId, faceName, faces, hasX, maxScore, pageToTargetCoordinates, ringColor, scoreArrow, targetElement, view, viewBox)
+module Target exposing (Face(..), Rules, assumedSize, changeFace, defaultRules, describe, describeFace, distance, elementId, faceName, faces, hasX, isPossibleSize, maxScore, pageToTargetCoordinates, place, ringColor, scoreArrow, sizeLabel, sizeToString, usualSize, usualSizes, targetElement, view, viewBox)
 
 import Animal exposing (Animal)
+import ArrowType exposing (ArrowType)
 import Distance exposing (Distance)
 import String exposing (fromFloat)
 import Svg exposing (svg, Attribute, Svg)
@@ -23,11 +24,16 @@ type Face
 {-| What an end is shot on. With `innerX` an arrow touching the X line scores
 down, so only arrows completely inside it are an X. Otherwise it scores up. The
 distance is only a label, and can be unknown.
+
+The size is in centimetres, and decides how large an arrow is on the target.
+Without one the scale is what it always was before there were sizes.
+
 -}
 type alias Rules =
     { face : Face
     , innerX : Bool
     , distance : Maybe Distance
+    , size : Maybe Float
     }
 
 
@@ -36,6 +42,7 @@ defaultRules =
     { face = TenRing
     , innerX = True
     , distance = Nothing
+    , size = Nothing
     }
 
 
@@ -60,16 +67,132 @@ faceName face =
             "Squirrel"
 
 
-{-| The target and, if known, the distance.
+{-| What is measured for the size.
 -}
-describe : { a | face : Face, distance : Maybe Distance } -> String
+sizeLabel : Face -> String
+sizeLabel face =
+    case (targetFor face).scoring of
+        Rings _ ->
+            "Target diameter"
+
+        Zones _ ->
+            "Width of the paper"
+
+
+{-| The sizes that are for sale. Others are possible too.
+-}
+usualSizes : Face -> List Float
+usualSizes face =
+    case face of
+        TenRing ->
+            [ 40, 60, 80, 122 ]
+
+        Field ->
+            [ 20, 40, 60, 80 ]
+
+        Bear ->
+            [ 84.1 ]
+
+        Squirrel ->
+            [ 43.2 ]
+
+
+{-| The size to start with, if there is only one usual size.
+-}
+usualSize : Face -> Maybe Float
+usualSize face =
+    case usualSizes face of
+        [ size ] ->
+            Just size
+
+        _ ->
+            Nothing
+
+
+isPossibleSize : Float -> Bool
+isPossibleSize size =
+    size >= 5 && size <= 200
+
+
+sizeToString : Float -> String
+sizeToString size =
+    fromFloat size ++ " cm"
+
+
+changeFace : Face -> Rules -> Rules
+changeFace face rules =
+    if rules.face == face then
+        rules
+
+    else
+        { rules | face = face, size = usualSize face }
+
+
+{-| How many target units the size is.
+-}
+unitsAcross : Face -> Float
+unitsAcross face =
+    case (targetFor face).scoring of
+        Rings _ ->
+            80
+
+        Zones animal ->
+            animal.width * (targetFor face).viewBox.width / animal.side
+
+
+{-| The scale without a size.
+-}
+assumedMillimetresPerUnit : Float
+assumedMillimetresPerUnit =
+    5
+
+
+{-| What a target without a size is taken for, in whole centimetres.
+-}
+assumedSize : Face -> Float
+assumedSize face =
+    toFloat (round (unitsAcross face * assumedMillimetresPerUnit / 10))
+
+
+millimetresPerUnit : { a | face : Face, size : Maybe Float } -> Float
+millimetresPerUnit { face, size } =
+    case size of
+        Just centimetres ->
+            centimetres * 10 / unitsAcross face
+
+        Nothing ->
+            assumedMillimetresPerUnit
+
+
+{-| An arrow as it is drawn and scored on a target.
+-}
+place : { a | face : Face, size : Maybe Float } -> FloatPosition -> ArrowType -> ArrowSpec
+place rules pos arrow =
+    ArrowSpec (arrow.diameter / 2 / millimetresPerUnit rules) pos
+
+
+{-| The target with, if known, the size.
+-}
+describeFace : { a | face : Face, size : Maybe Float } -> String
+describeFace { face, size } =
+    case size of
+        Just known ->
+            faceName face ++ " " ++ sizeToString known
+
+        Nothing ->
+            faceName face
+
+
+{-| The target with, if known, the size and distance.
+-}
+describe : { a | face : Face, size : Maybe Float, distance : Maybe Distance } -> String
 describe rules =
     case rules.distance of
         Just known ->
-            faceName rules.face ++ ", " ++ Distance.toString known
+            describeFace rules ++ ", " ++ Distance.toString known
 
         Nothing ->
-            faceName rules.face
+            describeFace rules
 
 
 {-| The most one arrow can score.

@@ -1,4 +1,4 @@
-module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart, useForAll)
+module Rounds exposing (Counts, CustomArrow, CustomFormat, CustomPart, Kind(..), Merged, Problem(..), Record, Store, allowsArrow, arrowChoices, arrowLimit, arrowProblems, arrowsAreOpen, arrowsCanMix, arrowsUsed, decode, defaultArrow, distanceIsOpen, empty, encode, fromLegacy, isComplete, merge, new, newestFirst, nextRules, partTypes, removePart, savePart, sizeIsOpen, useForAll)
 
 {-| Everything the app keeps: the rounds that were shot, and the prescribed
 rounds the user made. The browser's storage and exported files have the same
@@ -250,7 +250,7 @@ new now rules arrow kind =
                 rules
 
             Prescribed _ ->
-                nextRules kind 1 { rules | distance = Nothing }
+                nextRules kind 1 { rules | distance = Nothing, size = Nothing }
     , currentEnd = []
     , arrow = arrow
     }
@@ -369,18 +369,42 @@ distanceIsOpen kind endNumber =
             kind == Free
 
 
+{-| Whether the size of the target of an end is up to the shooter.
+-}
+sizeIsOpen : Kind -> Int -> Bool
+sizeIsOpen kind endNumber =
+    case stageOf kind endNumber of
+        Just stage ->
+            stage.rules.size == Nothing
+
+        Nothing ->
+            kind == Free
+
+
 {-| The rules of an end, given those of the end before it. What is not
-prescribed stays the same, but a prescribed distance does not carry over.
+prescribed stays the same, but a prescribed distance or size does not carry over.
 -}
 nextRules : Kind -> Int -> Rules -> Rules
 nextRules kind endNumber previous =
     case stageOf kind endNumber of
         Just { rules } ->
-            if rules.distance == Nothing && distanceIsOpen kind (endNumber - 1) then
-                { rules | distance = previous.distance }
+            { rules
+                | distance =
+                    if rules.distance == Nothing && distanceIsOpen kind (endNumber - 1) then
+                        previous.distance
 
-            else
-                rules
+                    else
+                        rules.distance
+                , size =
+                    if rules.size /= Nothing then
+                        rules.size
+
+                    else if previous.size /= Nothing && previous.face == rules.face && sizeIsOpen kind (endNumber - 1) then
+                        previous.size
+
+                    else
+                        Target.usualSize rules.face
+            }
 
         Nothing ->
             previous
@@ -471,11 +495,12 @@ mergeById incoming existing =
 3.  Distances, animal targets, and prescribed rounds in stages.
 4.  Types of arrows and their parts.
 5.  More than one type of arrows in a round.
+6.  Sizes of targets.
 
 -}
 formatVersion : Int
 formatVersion =
-    5
+    6
 
 
 appName : String
