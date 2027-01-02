@@ -12,6 +12,7 @@ import Page.FormatForm as FormatForm
 import Ports
 import Round exposing (Kind(..), Record)
 import Round.CurrentEnd as CurrentEnd
+import Round.Note as Note
 import Round.Scorecard as Scorecard
 import Route
 import Store exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPreset, CustomSingle, Store, TypeOf(..))
@@ -662,7 +663,77 @@ update msg model =
         RemovedArrow ->
             withRound model <|
                 \open record ->
-                    saveCurrentEnd { open | currentEnd = CurrentEnd.removeArrow open.rules open.currentEnd } record model
+                    let
+                        note =
+                            case CurrentEnd.toRemove open.currentEnd of
+                                Just number ->
+                                    Note.removedShot number (List.length (CurrentEnd.placed open.currentEnd)) open.note
+
+                                Nothing ->
+                                    open.note
+                    in
+                    saveCurrentEnd { open | currentEnd = CurrentEnd.removeArrow open.rules open.currentEnd, note = note } record model
+
+        ToggledDetails ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | showDetails = not open.showDetails, naming = Nothing } }, Cmd.none )
+
+        TypedName name ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | naming = name } }, Cmd.none )
+
+        SavedName ->
+            withRound model <|
+                \open record ->
+                    let
+                        typed =
+                            String.trim (Maybe.withDefault record.name open.naming)
+
+                        name =
+                            if typed == Words.originalName record then
+                                ""
+
+                            else
+                                typed
+                    in
+                    if String.length name > Round.longestName then
+                        ( model, Cmd.none )
+
+                    else
+                        saveRecord { record | name = name } { model | page = RoundPage { open | naming = Nothing } }
+
+        OpenedNote ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | showNote = True } }, Ports.continueTyping Model.endNoteId )
+
+        TypedNote note ->
+            withRound model <|
+                \open record ->
+                    saveCurrentEnd { open | note = note, showNote = True } record model
+
+        ChangedNoteForm form ->
+            withRound model <|
+                \open _ ->
+                    ( { model | page = RoundPage { open | noteForm = form } }, Cmd.none )
+
+        SavedNote ->
+            withRound model <|
+                \open record ->
+                    case open.noteForm of
+                        Just form ->
+                            saveRecord
+                                { record | scorecard = Dict.update (Maybe.withDefault 0 form.endNumber) (Maybe.map (\end -> { end | note = String.trim form.note })) record.scorecard }
+                                { model | page = RoundPage { open | noteForm = Nothing } }
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+        AndContinued id inner ->
+            update inner model
+                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Ports.continueTyping id ])
 
         CurrentEndMsg currentEndMsg ->
             withRound model <|
@@ -680,21 +751,22 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( CurrentEnd.finished open.currentEnd, open.editing ) of
-                        ( Just shots, Just { endNumber, resume, resumeRules, resumeBow } ) ->
+                        ( Just shots, Just { endNumber, resume, resumeRules, resumeBow, resumeNote } ) ->
                             saveRecord
-                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules open.bow shots) record.scorecard }
-                                { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, currentEnd = resume, editing = Nothing, setup = Nothing } }
+                                { record | scorecard = Dict.insert endNumber (Scorecard.endFromShots open.rules open.bow open.note shots) record.scorecard }
+                                { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, note = resumeNote, showNote = False, currentEnd = resume, editing = Nothing, setup = Nothing } }
 
                         ( Just shots, Nothing ) ->
                             let
                                 added =
                                     { record
-                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules open.bow shots) record.scorecard
+                                        | scorecard = Scorecard.addEnd (Scorecard.endFromShots open.rules open.bow open.note shots) record.scorecard
                                         , rules = Round.nextRules record.kind (Round.nextEnd record + 1) open.rules
                                         , currentEnd = []
+                                        , note = ""
                                     }
                             in
-                            saveRecord added { model | page = RoundPage (Model.openRound model.store added), confirming = Nothing }
+                            saveRecord added { model | page = RoundPage (Model.refreshRound model.store added open), confirming = Nothing }
 
                         ( Nothing, _ ) ->
                             ( model, Cmd.none )
@@ -703,7 +775,7 @@ update msg model =
             withRound model <|
                 \open record ->
                     case ( Round.savedEnd endNumber record, open.editing ) of
-                        ( Just ( { rules, bow }, placed ), Nothing ) ->
+                        ( Just ( { rules, bow, note }, placed ), Nothing ) ->
                             ( { model
                                 | confirming = Nothing
                                 , page =
@@ -711,8 +783,10 @@ update msg model =
                                         { open
                                             | rules = rules
                                             , bow = bow
+                                            , note = note
+                                            , showNote = False
                                             , currentEnd = CurrentEnd.fromPlaced rules (Model.quivers model.store record) record.arrow (Round.arrowLimit record.kind endNumber) placed
-                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules, resumeBow = open.bow }
+                                            , editing = Just { endNumber = endNumber, resume = open.currentEnd, resumeRules = open.rules, resumeBow = open.bow, resumeNote = open.note }
                                             , setup = Nothing
                                         }
                               }
@@ -726,8 +800,8 @@ update msg model =
             withRound model <|
                 \open _ ->
                     case open.editing of
-                        Just { resume, resumeRules, resumeBow } ->
-                            ( { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, currentEnd = resume, editing = Nothing, setup = Nothing } }, Cmd.none )
+                        Just { resume, resumeRules, resumeBow, resumeNote } ->
+                            ( { model | page = RoundPage { open | rules = resumeRules, bow = resumeBow, note = resumeNote, showNote = False, currentEnd = resume, editing = Nothing, setup = Nothing } }, Cmd.none )
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -746,12 +820,12 @@ update msg model =
 
         ReopenedRound ->
             withRound model <|
-                \_ record ->
+                \open record ->
                     let
                         reopened =
                             { record | finished = False }
                     in
-                    saveRecord reopened { model | page = RoundPage (Model.openRound model.store reopened), confirming = Nothing }
+                    saveRecord reopened { model | page = RoundPage (Model.refreshRound model.store reopened open), confirming = Nothing }
                         |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, scrollToTop ])
 
         DeletedRound ->
@@ -888,7 +962,7 @@ saveCurrentEnd : OpenRound -> Record -> Model -> ( Model, Cmd Msg )
 saveCurrentEnd open record model =
     let
         changed =
-            { record | rules = open.rules, bow = open.bow, currentEnd = CurrentEnd.placed open.currentEnd, arrow = open.currentEnd.next }
+            { record | rules = open.rules, bow = open.bow, note = open.note, currentEnd = CurrentEnd.placed open.currentEnd, arrow = open.currentEnd.next }
 
         shown =
             { model | page = RoundPage open }

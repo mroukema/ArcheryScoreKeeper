@@ -83,7 +83,7 @@ require("./lib")(
     await press(p, "Number them 1 to 4");
     let s = await stored(p);
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         s.singleArrows.length == 4 &&
         new Set(s.singleArrows.map((x) => x.id)).size == 4,
       "numbered",
@@ -294,7 +294,7 @@ require("./lib")(
     const m = await stored(q3);
     check(
       v.version == 6 &&
-        m.version == 13 &&
+        m.version == 14 &&
         JSON.stringify(m.rounds.map((r) => r.ends)) ==
           JSON.stringify(v.rounds.map((r) => r.ends)),
       "version 6",
@@ -322,7 +322,7 @@ require("./lib")(
       let z = await stored(e);
       check(
         v8.version == 8 &&
-          z.version == 13 &&
+          z.version == 14 &&
           byId(z) == want &&
           z.singleArrows.every((x) => !("description" in x)),
         "description moved",

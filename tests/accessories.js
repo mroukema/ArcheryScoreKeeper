@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     tapTarget,
     stored,
@@ -103,7 +104,9 @@ require("./lib")(
     await p.waitForTimeout(200);
     await end(p);
     check(
-      /Bow: Hoyt, 38 lb, with Long rod, Shibuya Ultima\n/.test(await textOf(p)),
+      /Bow: Hoyt, 38 lb, with Long rod, Shibuya Ultima\n/.test(
+        await detailsOf(p),
+      ),
       "header",
     );
     s = await stored(p);
@@ -155,7 +158,7 @@ require("./lib")(
       "per end",
     );
     check(
-      (await textOf(p)).match(/Hoyt, 38 lb, with/g).length == 4,
+      (await detailsOf(p)).match(/Hoyt, 38 lb, with/g).length == 4,
       "ends tell which",
     );
     await screenshot(p, "q5");

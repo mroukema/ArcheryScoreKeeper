@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     follow,
     tapTarget,
@@ -75,7 +76,7 @@ require("./lib")(
     await checkWidth(p, "new");
     await press(p, "Start free shoot");
     await p.waitForTimeout(200);
-    check(/Arrows: Outdoor, 3\.2 mm/.test(await textOf(p)), "default used");
+    check(/Arrows: Outdoor, 3\.2 mm/.test(await detailsOf(p)), "default used");
     // 10 ring: radius 3.9. Placed at 4.5: thin (0.32) is a 9, thick (0.93) touches the 10.
     await tapTarget(p, 4.5, 0);
     await press(p, "Save end");
@@ -264,7 +265,7 @@ require("./lib")(
     );
     await press(p, "Outdoor, 4 mm");
     check(
-      /Arrows: Outdoor, 4 mm and Standard, 6\.5 mm\n/.test(await textOf(p)),
+      /Arrows: Outdoor, 4 mm and Standard, 6\.5 mm\n/.test(await detailsOf(p)),
       "changed mid round",
     );
     await follow(p, "Home");
@@ -277,7 +278,7 @@ require("./lib")(
     await press(p, "Done");
     await tapTarget(p, 0, 0);
     await press(p, "Save end");
-    t = await textOf(p);
+    t = await detailsOf(p);
     check(/Indoor, 9\.3 mm \(fixed/.test(t), "fixed after first end");
     await press(p, "Change setup");
     check(

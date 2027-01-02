@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     tapTarget,
     stored,
@@ -49,7 +50,7 @@ require("./lib")(
     await tapTarget(p, 0, 0);
     await press(p, "Save end");
     check(
-      /Bow: Hoyt, brace height 8\.75 in\n/.test(await textOf(p)),
+      /Bow: Hoyt, brace height 8\.75 in\n/.test(await detailsOf(p)),
       "in the round",
     );
     s = await stored(p);

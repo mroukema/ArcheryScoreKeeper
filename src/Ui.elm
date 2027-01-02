@@ -1,4 +1,4 @@
-module Ui exposing (Color(..), arrowNumber, background, border, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, font, heading, hoverBackground, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (Color(..), arrowNumber, background, border, breakWords, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, expander, font, heading, hoverBackground, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
@@ -142,6 +142,49 @@ notice =
 
 
 -- Buttons
+
+
+{-| For what the user wrote, which can have words that are wider than a phone.
+-}
+breakWords : Attribute msg
+breakWords =
+    htmlAttribute (HtmlAttr.class "break-words")
+
+
+{-| A small button that shows or hides what is below it.
+-}
+expander : Bool -> msg -> String -> Element msg
+expander isOpen msg label =
+    Input.button
+        [ paddingXY 0 12
+        , font Accent
+        , Region.description label
+        , hoverFont AccentStrong
+        , htmlAttribute
+            (HtmlAttr.attribute "aria-expanded" <|
+                if isOpen then
+                    "true"
+
+                else
+                    "false"
+            )
+        ]
+        { onPress = Just msg
+        , label =
+            Element.row [ spacing 6 ]
+                [ text label
+                , el
+                    [ Font.size 12
+                    , Element.rotate <|
+                        if isOpen then
+                            pi
+
+                        else
+                            0
+                    ]
+                    (text "▼")
+                ]
+        }
 
 
 {-| Large enough to hit with a finger.

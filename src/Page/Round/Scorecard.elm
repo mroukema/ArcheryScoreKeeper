@@ -38,7 +38,7 @@ view screen open record =
             }
 
         canEdit =
-            not record.finished && open.editing == Nothing
+            not record.finished && open.editing == Nothing && open.noteForm == Nothing
 
         rows =
             Dict.foldl
@@ -85,7 +85,7 @@ view screen open record =
                     }
                 , column [ width fill ] rows
                 , if canEdit then
-                    el [ padding 12, width fill ] (Ui.muted "Tap an end to change it.")
+                    el [ padding 12, width fill ] (Ui.muted "Tap an end to change it or to add a note.")
 
                   else
                     none
@@ -182,6 +182,11 @@ endRow screen open mixed canEdit endNumber end running =
                             none
                         , if List.length mixed.bows > 1 then
                             Ui.muted (KitOptions.bowNameAmong mixed.bows end.bow)
+
+                          else
+                            none
+                        , if end.note /= "" then
+                            Ui.muted "Has a note"
 
                           else
                             none

@@ -158,7 +158,7 @@ require("./lib")(
     await press(p, "Save arrow");
     let s = await stored(p);
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         s.singleArrows.find((x) => x.label == "1").color == "blue" &&
         s.singleArrows.find((x) => x.label == "3").color === null,
       "chosen",
@@ -347,7 +347,7 @@ require("./lib")(
     const m = await stored(q3);
     check(
       v.version == 7 &&
-        m.version == 13 &&
+        m.version == 14 &&
         m.showArrowLabels &&
         JSON.stringify(m.rounds.map((r) => r.ends)) ==
           JSON.stringify(v.rounds.map((r) => r.ends)),

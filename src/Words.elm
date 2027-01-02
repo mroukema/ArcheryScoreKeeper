@@ -1,4 +1,4 @@
-module Words exposing (fileDate, isOrAre, oneDecimal, plural, roundName, startedAt)
+module Words exposing (fileDate, isOrAre, oneDecimal, originalName, plural, roundName, startedAt)
 
 {-| How rounds, numbers and times are written.
 -}
@@ -7,8 +7,19 @@ import Round exposing (Kind(..), Record)
 import Time exposing (Posix)
 
 
+{-| What the shooter calls it, or else what it was started as.
+-}
 roundName : Record -> String
 roundName record =
+    if record.name == "" then
+        originalName record
+
+    else
+        record.name
+
+
+originalName : Record -> String
+originalName record =
     case record.kind of
         Free ->
             "Free shoot"
@@ -17,14 +28,24 @@ roundName record =
             format.name
 
 
+{-| When the round was started, and as what if it was renamed.
+-}
 startedAt : Time.Zone -> Record -> String
 startedAt zone record =
-    case record.started of
-        Just started ->
-            describeTime zone started
+    let
+        time =
+            case record.started of
+                Just started ->
+                    describeTime zone started
 
-        Nothing ->
-            "Earlier round"
+                Nothing ->
+                    "Earlier round"
+    in
+    if record.name == "" then
+        time
+
+    else
+        originalName record ++ "  ·  " ++ time
 
 
 isOrAre : Int -> String

@@ -10,8 +10,10 @@ import Bow
 import Dict
 import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, maximum, none, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Font as Font
+import Element.Input as Input
 import Model exposing (Model, Msg(..), OpenRound, Question(..))
 import Page.Layout as Layout exposing (Screen)
+import Page.Round.Notes as Notes
 import Page.Round.Scorecard as ScorecardCard
 import Page.Round.Setup as Setup
 import Round exposing (Kind(..), Record, Spot)
@@ -54,38 +56,15 @@ view screen model open record =
                 [ Layout.saveWarning model
                 , Layout.backLink Route.homeUrl "Home"
                 , Layout.title (Words.roundName record)
-                , Ui.muted <|
-                    case record.kind of
-                        Free ->
-                            case ( done, Round.spots record ) of
-                                ( True, [ spot ] ) ->
-                                    Words.startedAt model.zone record ++ "  ·  " ++ Target.describe spot
+                , row [ width fill, spacing 12 ]
+                    [ Ui.muted (Words.startedAt model.zone record)
+                    , Ui.expander open.showDetails ToggledDetails "Details"
+                    ]
+                , if open.showDetails then
+                    details done open record
 
-                                _ ->
-                                    Words.startedAt model.zone record
-
-                        Prescribed format ->
-                            Words.startedAt model.zone record ++ "  ·  " ++ Format.describe format
-                , Ui.muted <|
-                    "Arrows: "
-                        ++ String.join " and " (List.map ArrowType.toString (Round.shownArrows done record))
-                        ++ (case record.kind of
-                                Prescribed _ ->
-                                    if not (Round.arrowsAreOpen record) && not record.finished then
-                                        " (fixed for this round)"
-
-                                    else
-                                        ""
-
-                                Free ->
-                                    ""
-                           )
-                , case List.filterMap identity (Round.shownBows done record) of
-                    [] ->
-                        none
-
-                    bows ->
-                        column [ width fill, spacing 4 ] (List.map (\bow -> Ui.muted ("Bow: " ++ Bow.toFullString bow)) bows)
+                  else
+                    none
                 ]
 
         target =
@@ -172,6 +151,7 @@ view screen model open record =
               else
                 currentEndCard model.store open record
             , ScorecardCard.view screen open record
+            , Notes.view done open record
             , roundControls model open record
             ]
     in
@@ -193,6 +173,64 @@ view screen model open record =
             , el [ centerX ] target
             , column [ width (fill |> maximum 560), centerX, paddingXY 12 0, spacing 12 ] panel
             ]
+
+
+{-| What the round is shot with, and its name.
+-}
+details : Bool -> OpenRound -> Record -> Element Msg
+details done open record =
+    column [ width fill, spacing 4, Element.paddingEach { top = 0, right = 0, bottom = 8, left = 0 } ]
+        [ case ( record.kind, done, Round.spots record ) of
+            ( Free, True, [ spot ] ) ->
+                Ui.muted (Target.describe spot)
+
+            ( Free, _, _ ) ->
+                none
+
+            ( Prescribed format, _, _ ) ->
+                Ui.muted (Format.describe format)
+        , Ui.muted <|
+            "Arrows: "
+                ++ String.join " and " (List.map ArrowType.toString (Round.shownArrows done record))
+                ++ (if record.kind /= Free && not (Round.arrowsAreOpen record) && not record.finished then
+                        " (fixed for this round)"
+
+                    else
+                        ""
+                   )
+        , column [ width fill, spacing 4 ]
+            (List.filterMap identity (Round.shownBows done record)
+                |> List.map (\bow -> Ui.muted ("Bow: " ++ Bow.toFullString bow))
+            )
+        , el [ width fill, Element.paddingEach { top = 8, right = 0, bottom = 0, left = 0 } ] <|
+            case open.naming of
+                Just typed ->
+                    nameForm record typed
+
+                Nothing ->
+                    Ui.button (TypedName (Just record.name)) "Rename round"
+        ]
+
+
+nameForm : Record -> String -> Element Msg
+nameForm record typed =
+    Ui.card [ width (fill |> maximum 560) ]
+        [ Input.text Ui.inputStyle
+            { onChange = Just >> TypedName
+            , text = typed
+            , placeholder = Nothing
+            , label = Input.labelAbove [ Font.semiBold ] (text "Name of this round")
+            }
+        , Ui.muted ("It was started as " ++ Words.originalName record ++ ", which stays below the name. Leave this empty to use only that.")
+        , row [ width fill, spacing 8 ]
+            [ if String.length (String.trim typed) > Round.longestName then
+                Ui.muted ("The name can have up to " ++ String.fromInt Round.longestName ++ " characters.")
+
+              else
+                Ui.primaryButton SavedName "Save name"
+            , Ui.button (TypedName Nothing) "Cancel"
+            ]
+        ]
 
 
 {-| Where the arrows of all ends on this target landed. Their numbers are only
@@ -374,6 +412,23 @@ currentEndCard store open record =
         , wrappedRow [ width fill, spacing 6 ] (List.indexedMap numberedChip (List.map2 Tuple.pair scores singles))
         , pickSingle
         , pickArrow
+        , if open.showNote || open.note /= "" then
+            Notes.field
+                { id = Model.endNoteId
+                , note = open.note
+                , shots =
+                    -- A free shoot always has a place for one more.
+                    List.map (Maybe.map .label) <|
+                        if record.kind == Free then
+                            List.filter ((/=) Nothing) scores
+
+                        else
+                            scores
+                , onChange = TypedNote
+                }
+
+          else
+            Ui.button OpenedNote "Add a note"
         , if open.editing == Nothing then
             controls "Save end"
 
@@ -407,6 +462,11 @@ roundControls model open record =
                 ""
             , if loose > 0 then
                 "There " ++ Words.isOrAre loose ++ Words.plural loose "arrow" ++ " on the target not in a saved end, which will not count."
+
+              else
+                ""
+            , if record.note /= "" && not (Round.isComplete record) then
+                "You wrote a note for an end that is not saved."
 
               else
                 ""

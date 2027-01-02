@@ -4,6 +4,7 @@ require("./lib")(
     check,
     openApp,
     textOf,
+    detailsOf,
     press,
     follow,
     tapTarget,
@@ -61,7 +62,7 @@ require("./lib")(
     await tapTarget(p, 4.5, 0);
     check(
       !/Next arrow/.test(await textOf(p)) &&
-        /Arrows: Outdoor, 3\.2 mm\n/.test(await textOf(p)),
+        /Arrows: Outdoor, 3\.2 mm\n/.test(await detailsOf(p)),
       "single stays simple",
     );
     await press(p, "Change setup");
@@ -70,7 +71,7 @@ require("./lib")(
     await checkWidth(p, "setup");
     await press(p, "Done");
     check(
-      /Arrows: Indoor, 9\.3 mm and Outdoor, 3\.2 mm/.test(await textOf(p)) &&
+      /Arrows: Indoor, 9\.3 mm and Outdoor, 3\.2 mm/.test(await detailsOf(p)) &&
         /Next arrow/.test(await textOf(p)),
       "picker appears",
     );
@@ -82,7 +83,7 @@ require("./lib")(
     let s = await stored(p),
       r = s.rounds[0];
     check(
-      s.version == 13 &&
+      s.version == 14 &&
         r.arrow.name == "Outdoor" &&
         r.otherArrows.length == 1 &&
         r.currentEnd.positions.map((x) => x.arrow).join() == ",0,",
@@ -191,7 +192,7 @@ require("./lib")(
     const n = await stored(q3);
     check(
       v.version == 4 &&
-        n.version == 13 &&
+        n.version == 14 &&
         n.rounds.length == v.rounds.length &&
         n.rounds.every(
           (x, i) =>
@@ -216,7 +217,7 @@ require("./lib")(
     r = (await stored(p)).rounds[0];
     check(
       !r.otherArrows.length &&
-        /Arrows: Indoor, 9\.3 mm\n/.test(await textOf(p)) &&
+        /Arrows: Indoor, 9\.3 mm\n/.test(await detailsOf(p)) &&
         !/Next arrow/.test(await textOf(p)),
       "whole round",
     );
@@ -269,7 +270,7 @@ require("./lib")(
     await press(w, "Done");
     await tapTarget(w, 0, 0);
     await press(w, "Save end");
-    check(/fixed for this round/.test(await textOf(w)), "same: fixed");
+    check(/fixed for this round/.test(await detailsOf(w)), "same: fixed");
     await follow(w, "Home");
     await follow(w, "Start a new round");
     await press(w, "Start Thin");
