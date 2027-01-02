@@ -2,9 +2,11 @@
 require("./lib")(
   "animal-zones",
   async ({ check, openApp, press, stored, fs, path, root, address }) => {
-    for (const [face, c, side, sel] of [
-      ["bear", [431, 580], 820, ["rect", "path"]],
-      ["squirrel", [216, 178], 432, ["circle", "ellipse", "path"]],
+    for (const [face, c, side, sel, down] of [
+      ["bear", [431, 580], 820, ["rect", "path"], false],
+      ["squirrel", [216, 178], 432, ["circle", "ellipse", "path"], false],
+      ["bear", [431, 580], 820, ["rect", "path"], true],
+      ["squirrel", [216, 178], 432, ["circle", "ellipse", "path"], true],
     ]) {
       const p = await openApp();
       const svg = fs
@@ -16,7 +18,7 @@ require("./lib")(
       for (let x = -44; x <= 44; x += 2.3)
         for (let y = -44; y <= 44; y += 2.3) pts.push([x, y]);
       const want = await p.evaluate(
-        ({ svg, pts, sel, c, S, R }) => {
+        ({ svg, pts, sel, c, S, R, down }) => {
           const d = document.createElement("div");
           d.innerHTML = svg;
           document.body.appendChild(d);
@@ -45,7 +47,8 @@ require("./lib")(
                 return q.matrixTransform(M);
               };
               let hit = e.isPointInFill(t(X, Y));
-              for (let k = 0; k < 32 && !hit; k++)
+              // Scoring down, all of the arrow has to be in.
+              for (let k = 0; k < 32 && hit == down; k++)
                 hit = e.isPointInFill(
                   t(
                     X + R * Math.cos((k * Math.PI) / 16),
@@ -57,7 +60,7 @@ require("./lib")(
             return "M";
           });
         },
-        { svg, pts, sel, c, S, R },
+        { svg, pts, sel, c, S, R, down },
       );
       // Let the app score them: an unfinished free shoot holds the positions, and saving the end scores them.
       const store0 = {
@@ -75,6 +78,7 @@ require("./lib")(
             currentEnd: {
               target: face,
               innerX: true,
+              linesDown: down,
               distance: null,
               positions: pts.map(([x, y]) => ({ x, y })),
             },
@@ -90,13 +94,23 @@ require("./lib")(
       const got = (await stored(q)).rounds[0].ends[0].shots.map((s) => s.label);
       const diff = got.filter((g, i) => g != want[i]).length;
       const n = (l) => got.filter((g) => g == l).length;
-      console.log(face, pts.length, "points, different:", diff, {
-        20: n("20"),
-        18: n("18"),
-        21: n("21"),
-        M: n("M"),
-      });
-      check(diff <= 3 && n("20") > 20 && n("18") > 50, "zones " + face);
+      console.log(
+        face,
+        down ? "down" : "up",
+        pts.length,
+        "points, different:",
+        diff,
+        {
+          20: n("20"),
+          18: n("18"),
+          21: n("21"),
+          M: n("M"),
+        },
+      );
+      check(
+        diff <= 3 && n("20") > (down ? 5 : 20) && n("18") > 50,
+        "zones " + face + (down ? " down" : ""),
+      );
     }
   },
 );

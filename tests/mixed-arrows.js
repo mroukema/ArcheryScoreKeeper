@@ -83,7 +83,7 @@ require("./lib")(
     let s = await stored(p),
       r = s.rounds[0];
     check(
-      s.version == 15 &&
+      s.version == 16 &&
         r.arrow.name == "Outdoor" &&
         r.otherArrows.length == 1 &&
         r.currentEnd.positions.map((x) => x.arrow).join() == ",0,",
@@ -192,7 +192,7 @@ require("./lib")(
     const n = await stored(q3);
     check(
       v.version == 4 &&
-        n.version == 15 &&
+        n.version == 16 &&
         n.rounds.length == v.rounds.length &&
         n.rounds.every(
           (x, i) =>

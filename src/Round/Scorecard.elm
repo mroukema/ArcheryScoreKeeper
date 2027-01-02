@@ -192,6 +192,12 @@ encodeRules rules =
     , ( "distance", Maybe.withDefault Encode.null (Maybe.map Distance.encode rules.distance) )
     , ( "size", Maybe.withDefault Encode.null (Maybe.map Encode.float rules.size) )
     ]
+        ++ (if rules.linesDown then
+                [ ( "linesDown", Encode.bool True ) ]
+
+            else
+                []
+           )
 
 
 faceId : Face -> String
@@ -246,9 +252,10 @@ endDecoder bowDecoder arrowDecoder =
 
 rulesDecoder : Decoder Rules
 rulesDecoder =
-    Decode.map4 Rules
+    Decode.map5 Rules
         (Decode.field "target" faceDecoder)
         (Decode.field "innerX" Decode.bool)
+        (Decoding.optional "linesDown" Decode.bool False)
         distanceDecoder
         (Decoding.optional "size" (Decode.nullable sizeDecoder) Nothing)
 

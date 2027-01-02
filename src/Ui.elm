@@ -1,4 +1,4 @@
-module Ui exposing (Color(..), arrowNumber, background, border, breakWords, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, expander, font, heading, hoverBackground, hoverFont, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (Color(..), arrowNumber, background, border, breakWords, button, card, chipButton, choice, colorChoice, dangerButton, decimalInputStyle, expander, font, heading, hoverBackground, hoverFont, inputStyle, labelledButton, lineOptions, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
@@ -383,18 +383,28 @@ partChoices known chosen toMsg =
         (known ++ List.filter (not << isIn known) chosen)
 
 
-{-| Nothing to choose for a target without an X.
+{-| What an arrow that touches a line scores. Not every target has an X.
 -}
-xLineOption : (Rules -> msg) -> Rules -> Element msg
-xLineOption toMsg rules =
+lineOptions : (Rules -> msg) -> Rules -> Element msg
+lineOptions toMsg rules =
+    let
+        upOrDown name isDown change =
+            option name
+                [ choice (not isDown) (toMsg (change False)) "Scores up"
+                , choice isDown (toMsg (change True)) "Scores down"
+                ]
+
+        otherLines name =
+            upOrDown name rules.linesDown (\down -> { rules | linesDown = down })
+    in
     if Target.hasX rules.face then
-        option "An arrow touching the X line"
-            [ choice (not rules.innerX) (toMsg { rules | innerX = False }) "Scores up"
-            , choice rules.innerX (toMsg { rules | innerX = True }) "Scores down"
+        Element.column [ width fill, spacing 16 ]
+            [ upOrDown "An arrow touching the X line" rules.innerX (\down -> { rules | innerX = down })
+            , otherLines "An arrow touching any other line"
             ]
 
     else
-        Element.none
+        otherLines "An arrow touching a line"
 
 
 {-| elm-ui puts classes on another part than the one with the border, so these colors

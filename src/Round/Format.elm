@@ -49,10 +49,10 @@ builtIn =
             Format name stages ArrowRules.any BowRules.any
 
         on face distance =
-            { face = face, innerX = False, distance = distance, size = Target.usualSize face }
+            { face = face, innerX = False, linesDown = False, distance = distance, size = Target.usualSize face }
 
         indoor =
-            { face = TenRing, innerX = False, distance = metres 18, size = Just 40 }
+            { face = TenRing, innerX = False, linesDown = False, distance = metres 18, size = Just 40 }
 
         metres amount =
             Just (Distance amount Metres)
@@ -129,7 +129,8 @@ describe format =
     let
         end =
             ("maximum " ++ String.fromInt (maxScore format))
-                :: BowRules.describe format.bowRules
+                :: List.filterMap identity [ Target.describeLines (List.map .rules format.stages) ]
+                ++ BowRules.describe format.bowRules
                 ++ ArrowRules.describe format.arrowRules
     in
     String.join ", " <|

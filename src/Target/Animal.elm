@@ -40,12 +40,12 @@ shownSize =
     90
 
 
-{-| Zones are ordered from the highest score. An arrow that touches a line is
-inside it.
+{-| Zones are ordered from the highest score. An arrow that touches a line is inside it,
+unless lines score down.
 -}
-zoneAt : ArrowSpec -> Animal -> Maybe Zone
-zoneAt arrow animal =
-    List.filter (\zone -> touches arrow zone.outline) animal.zones
+zoneAt : Bool -> ArrowSpec -> Animal -> Maybe Zone
+zoneAt linesDown arrow animal =
+    List.filter (\zone -> isIn linesDown arrow zone.outline) animal.zones
         |> List.head
 
 
@@ -196,8 +196,8 @@ bezier a b c d t =
 -- Hits
 
 
-touches : ArrowSpec -> List FloatPosition -> Bool
-touches { pos, radius } outline =
+isIn : Bool -> ArrowSpec -> List FloatPosition -> Bool
+isIn linesDown { pos, radius } outline =
     let
         sides =
             List.map2 Tuple.pair outline (List.drop 1 outline ++ List.take 1 outline)
@@ -210,10 +210,18 @@ touches { pos, radius } outline =
                         && (pos.x < (b.x - a.x) * (pos.y - a.y) / (b.y - a.y) + a.x)
                 )
                 sides
+
+        middleIsIn =
+            modBy 2 (List.length crossings) == 1
+
+        touchesLine =
+            List.any (\side -> distanceToSide pos side < radius) sides
     in
-    modBy 2 (List.length crossings)
-        == 1
-        || List.any (\side -> distanceToSide pos side < radius) sides
+    if linesDown then
+        middleIsIn && not touchesLine
+
+    else
+        middleIsIn || touchesLine
 
 
 distanceToSide : FloatPosition -> ( FloatPosition, FloatPosition ) -> Float

@@ -1,4 +1,4 @@
-module Target exposing (Face(..), Rules, assumedSize, changeFace, defaultRules, describe, describeFace, distance, elementId, faceName, faces, hasX, isPossibleSize, maxScore, pageToTargetCoordinates, place, ringColor, scoreArrow, sizeLabel, sizeToString, targetElement, usualSize, usualSizes, view, viewBox)
+module Target exposing (Face(..), Rules, assumedSize, changeFace, defaultRules, describe, describeFace, describeLines, distance, elementId, faceName, faces, hasX, isPossibleSize, maxScore, pageToTargetCoordinates, place, ringColor, scoreArrow, sizeLabel, sizeToString, targetElement, usualSize, usualSizes, view, viewBox)
 
 import Arrow.Type exposing (ArrowType)
 import Distance exposing (Distance)
@@ -22,8 +22,8 @@ type Face
 
 
 {-| What an end is shot on. With `innerX` an arrow touching the X line scores
-down, so only arrows completely inside it are an X. Otherwise it scores up. The
-distance is only a label, and can be unknown.
+down, so only arrows completely inside it are an X. Otherwise it scores up.
+`linesDown` is the same for all other lines. The distance is only a label, and can be unknown.
 
 The size is in centimetres, and decides how large an arrow is on the target.
 Without one the scale is what it always was before there were sizes.
@@ -32,6 +32,7 @@ Without one the scale is what it always was before there were sizes.
 type alias Rules =
     { face : Face
     , innerX : Bool
+    , linesDown : Bool
     , distance : Maybe Distance
     , size : Maybe Float
     }
@@ -41,6 +42,7 @@ defaultRules : Rules
 defaultRules =
     { face = TenRing
     , innerX = True
+    , linesDown = False
     , distance = Nothing
     , size = Nothing
     }
@@ -195,6 +197,20 @@ describe rules =
             describeFace rules
 
 
+{-| Only if line breaks score down, as most often they do not.
+-}
+describeLines : List Rules -> Maybe String
+describeLines allRules =
+    if not (List.any .linesDown allRules) then
+        Nothing
+
+    else if List.all .linesDown allRules then
+        Just "line breaks score down"
+
+    else
+        Just "line breaks score down in some ends"
+
+
 {-| The most one arrow can score.
 -}
 maxScore : Face -> Int
@@ -231,10 +247,10 @@ scoreArrow : Rules -> ArrowSpec -> Shot
 scoreArrow rules arrow =
     case (targetFor rules.face).scoring of
         Rings rings ->
-            scorePos { defaultScoringOptions | innerXs = rules.innerX } rings arrow
+            scoreOnRings rules rings arrow
 
         Zones animal ->
-            Animal.zoneAt arrow animal
+            Animal.zoneAt rules.linesDown arrow animal
                 |> Maybe.map (\zone -> Shot arrow zone.score)
                 |> Maybe.withDefault (compareShot arrow)
 
@@ -261,90 +277,37 @@ pageToTargetCoordinates element box pos =
     }
 
 
-type LineBreakOption
-    = Up
-    | Down
-    | Center
-
-
-type alias ScoringOptions =
-    { lineBreak : LineBreakOption
-    , inner10s : Bool
-    , innerXs : Bool
-    }
-
-
-defaultScoringOptions : ScoringOptions
-defaultScoringOptions =
-    { lineBreak = Up
-    , inner10s = False
-    , innerXs = True
-    }
-
-
-scorePos : ScoringOptions -> TargetSpec -> ArrowSpec -> Shot
-scorePos options targetSpec arrow =
-    List.foldr (foldOp options) (compareShot arrow) targetSpec
-
-
-foldOp : ScoringOptions -> TargetRingSpec -> Shot -> Shot
-foldOp options targetRingSpec currentShot =
+{-| The best score of the rings that the arrow is in.
+-}
+scoreOnRings : Rules -> TargetSpec -> ArrowSpec -> Shot
+scoreOnRings rules rings arrow =
     let
-        lineBreak =
-            getLineBreakOptionForCurrentRing options targetRingSpec
-    in
-    case
-        withinRingBounds lineBreak targetRingSpec.radius currentShot.arrow
-            && targetScoreGreater targetRingSpec currentShot
-    of
-        True ->
-            { currentShot | score = targetRingSpec.score }
-
-        False ->
-            currentShot
-
-
-getLineBreakOptionForCurrentRing : ScoringOptions -> TargetRingSpec -> LineBreakOption
-getLineBreakOptionForCurrentRing options targetRingSpec =
-    case targetRingSpec.score.label of
-        "X" ->
-            if options.innerXs then
-                Down
+        addRing ring shot =
+            if isInRing (scoresDown ring) ring.radius arrow && ring.score.value > shot.score.value then
+                { shot | score = ring.score }
 
             else
-                options.lineBreak
+                shot
 
-        "10" ->
-            if options.inner10s then
-                Down
+        scoresDown ring =
+            if ring.score.label == "X" then
+                rules.innerX
 
             else
-                options.lineBreak
-
-        default ->
-            options.lineBreak
-
-
-targetScoreGreater : TargetRingSpec -> Shot -> Bool
-targetScoreGreater targetSpec currentShot =
-    targetSpec.score.value > currentShot.score.value
-
-
-withinRingBounds : LineBreakOption -> Float -> ArrowSpec -> Bool
-withinRingBounds lineBreak targetRingRadius arrow =
-    let
-        lineBreakDistanceCorrection =
-            case lineBreak of
-                Up ->
-                    -1 * arrow.radius
-
-                Down ->
-                    arrow.radius
-
-                Center ->
-                    0
+                rules.linesDown
     in
-    targetRingRadius > (distanceFromCenter arrow.pos + lineBreakDistanceCorrection)
+    List.foldr addRing (compareShot arrow) rings
+
+
+{-| If the line scores down the whole arrow has to be inside it, otherwise any part.
+-}
+isInRing : Bool -> Float -> ArrowSpec -> Bool
+isInRing scoresDown ringRadius arrow =
+    if scoresDown then
+        ringRadius > distanceFromCenter arrow.pos + arrow.radius
+
+    else
+        ringRadius > distanceFromCenter arrow.pos - arrow.radius
 
 
 compareShot : ArrowSpec -> Shot

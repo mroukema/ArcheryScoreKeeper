@@ -314,7 +314,7 @@ require("./lib")(
     const n = await stored(o);
     check(
       old.version == 13 &&
-        n.version == 15 &&
+        n.version == 16 &&
         JSON.stringify(n.rounds) == JSON.stringify(old.rounds),
       "version 13 upgraded",
     );
@@ -326,7 +326,7 @@ require("./lib")(
     const w = await stored(u);
     check(
       v14.version == 14 &&
-        w.version == 15 &&
+        w.version == 16 &&
         JSON.stringify(w.rounds) == JSON.stringify(v14.rounds),
       "version 14 upgraded",
     );

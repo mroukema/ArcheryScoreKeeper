@@ -26,7 +26,7 @@ require("./lib")(
     await p.waitForTimeout(300);
     let s = await stored(p);
     check(
-      s.version == 15 && s.rounds.length == 1 && s.rounds[0].format === null,
+      s.version == 16 && s.rounds.length == 1 && s.rounds[0].format === null,
       "one free round",
     );
     check(
@@ -124,7 +124,9 @@ require("./lib")(
     await press(p, "Start free shoot");
     await p.waitForTimeout(150);
     check((await p.locator("#FieldTarget").count()) == 1, "last face");
-    await face(p, "Scores up");
+    await press(p, "Change setup");
+    await p.getByRole("button", { name: "Scores up" }).first().click();
+    await press(p, "Done");
     check(
       (await stored(p)).rounds.some(
         (r) => !r.finished && r.currentEnd.innerX === false,
