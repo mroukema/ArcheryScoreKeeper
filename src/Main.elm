@@ -1266,7 +1266,7 @@ homePage model =
             List.partition .finished (Rounds.newestFirst model.store)
     in
     narrowPage
-        [ el [ paddingXY 0 12 ] (title "Archery Score Keeper")
+        [ el [ paddingXY 0 12 ] (title "Iocheaira")
         , saveWarning model
         , unreadableWarning model
         , Ui.linkButton newRoundUrl "Start a new round"
