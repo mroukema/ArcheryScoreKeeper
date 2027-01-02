@@ -1,11 +1,11 @@
-module BowRules exposing (BowRules, any, decoder, describe, encode, isInOrder, problems)
+module Bow.Rules exposing (BowRules, any, decoder, describe, encode, isInOrder, problems)
 
 {-| Which bows may be used in a prescribed round.
 -}
 
-import Accessory
-import ArrowPart exposing (PartType)
+import Arrow.Part as ArrowPart exposing (PartType)
 import Bow exposing (Measure)
+import Bow.Accessory as Accessory
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode

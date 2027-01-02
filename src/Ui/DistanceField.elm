@@ -1,4 +1,4 @@
-module DistanceField exposing (Model, fromDistance, toDistance, view)
+module Ui.DistanceField exposing (Model, fromDistance, toDistance, view)
 
 {-| To type in a distance, which can be left empty.
 -}

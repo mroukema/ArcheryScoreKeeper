@@ -1,9 +1,9 @@
-module SingleArrow exposing (SingleArrow, Tag, Weight, WeightUnit(..), assign, decoder, encode, encodeTag, inOrder, labelProblem, parseWeight, plain, tagDecoder, unitName, units, unused, weightToString)
+module Arrow.Single exposing (SingleArrow, Tag, Weight, WeightUnit(..), assign, decoder, encode, encodeTag, inOrder, labelProblem, parseWeight, plain, tagDecoder, unitName, units, unused, weightToString)
 
 {-| One arrow of a type, for shooters who number their arrows to compare them.
 -}
 
-import ArrowColor exposing (ArrowColor)
+import Arrow.Color as ArrowColor exposing (ArrowColor)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode

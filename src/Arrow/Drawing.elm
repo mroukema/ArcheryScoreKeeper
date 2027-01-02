@@ -1,12 +1,15 @@
-module Arrow exposing (arrow)
+module Arrow.Drawing exposing (arrow)
 
-import ArrowColor exposing (ArrowColor)
-import Types exposing (ArrowSpec)
-import Svg exposing (Svg)
-import Svg.Attributes exposing (stroke, strokeWidth, fill, cx, cy, r, d, id, opacity, transform)
+import Arrow.Color as ArrowColor exposing (ArrowColor)
 import String exposing (fromFloat)
+import Svg exposing (Svg)
+import Svg.Attributes exposing (cx, cy, d, fill, id, opacity, r, stroke, strokeWidth, transform)
+import Target.Types exposing (ArrowSpec)
 
--- View 
+
+
+-- View
+
 
 selectionHighlight : Float -> List (Svg msg)
 selectionHighlight radius =
@@ -20,6 +23,7 @@ selectionHighlight radius =
         ]
         []
     ]
+
 
 arrowSvgView : Float -> ArrowColor -> Bool -> List (Svg msg)
 arrowSvgView radius color selected =
@@ -60,15 +64,16 @@ arrowBase radius color =
             else
                 []
     in
-    marker ++ [ Svg.circle
-        [ cx "0"
-        , cy "0"
-        , r (fromFloat radius)
-        , fill (ArrowColor.toCss color)
-        , stroke "black"
-        , line
-        , id "arrowCircle"
-        ]
-        []
-    , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke (ArrowColor.toCss (ArrowColor.onTop color)), line, id "Center" ] []
-    ]
+    marker
+        ++ [ Svg.circle
+                [ cx "0"
+                , cy "0"
+                , r (fromFloat radius)
+                , fill (ArrowColor.toCss color)
+                , stroke "black"
+                , line
+                , id "arrowCircle"
+                ]
+                []
+           , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke (ArrowColor.toCss (ArrowColor.onTop color)), line, id "Center" ] []
+           ]

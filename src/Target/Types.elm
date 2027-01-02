@@ -1,4 +1,5 @@
-module Types exposing (BoundingBox, FloatPosition, IntPosition, ViewBox, ArrowSpec, Score, Shot)
+module Target.Types exposing (ArrowSpec, BoundingBox, FloatPosition, IntPosition, Score, Shot, ViewBox)
+
 
 type alias IntPosition =
     { x : Int
@@ -29,14 +30,19 @@ type alias ViewBox =
     , height : Float
     }
 
+
 type alias ArrowSpec =
     { radius : Float
     , pos : FloatPosition
     }
+
+
 type alias Score =
     { label : String
     , value : Int
     }
+
+
 type alias Shot =
     { arrow : ArrowSpec
     , score : Score

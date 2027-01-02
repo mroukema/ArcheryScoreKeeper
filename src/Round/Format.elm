@@ -1,11 +1,11 @@
-module Format exposing (Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
+module Round.Format exposing (Format, Stage, arrowsPerEnd, builtIn, describe, endCount, maxArrows, maxEnds, maxScore, stageOf)
 
 {-| Prescribed rounds: how many ends of how many arrows, on which targets and
 from which distances.
 -}
 
-import ArrowRules exposing (ArrowRules)
-import BowRules exposing (BowRules)
+import Arrow.Rules as ArrowRules exposing (ArrowRules)
+import Bow.Rules as BowRules exposing (BowRules)
 import Distance exposing (Distance, Unit(..))
 import Target exposing (Face(..), Rules)
 

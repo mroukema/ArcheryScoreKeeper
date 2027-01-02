@@ -1,4 +1,4 @@
-module ArrowPart exposing (Part(..), PartType, accepts, allowed, builtIn, custom, decoder, encode, get, mapAllowed, mapPart, nameOfId, normalize, partDecoder, partId, partLabel, parts, set, setAllowed, typeDecoder)
+module Arrow.Part exposing (Part(..), PartType, accepts, allowed, builtIn, custom, decoder, encode, get, mapAllowed, mapPart, nameOfId, normalize, partDecoder, partId, partLabel, parts, set, setAllowed, typeDecoder)
 
 {-| What an arrow is made of. The user can add types of each part.
 -}

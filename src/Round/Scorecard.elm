@@ -1,18 +1,18 @@
-module Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, bows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapBows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
+module Round.Scorecard exposing (End, Entry, Scorecard, addEnd, arrowCount, arrows, bows, decoder, encode, encodePlaced, encodeRules, endFromShots, endTotal, entriesDecoder, fromEnds, mapArrows, mapBows, mapSingles, placed, placedDecoder, rulesDecoder, total, useForAll, withRules, xCount)
 
 {-| The finished ends of a round, and how they are stored.
 -}
 
-import ArrowType exposing (ArrowType, Placed)
+import Arrow.Single as SingleArrow exposing (Tag)
+import Arrow.Type exposing (ArrowType, Placed)
 import Bow
 import Decoding
 import Dict exposing (Dict)
 import Distance exposing (Distance)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import SingleArrow exposing (Tag)
 import Target exposing (Face(..), Rules)
-import Types exposing (ArrowSpec, FloatPosition, Score)
+import Target.Types exposing (ArrowSpec, FloatPosition, Score)
 
 
 

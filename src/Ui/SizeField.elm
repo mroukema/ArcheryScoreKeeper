@@ -1,4 +1,4 @@
-module SizeField exposing (fromSize, toSize, view)
+module Ui.SizeField exposing (fromSize, toSize, view)
 
 {-| To type in how large a target is, or choose a usual size. It can be left
 empty.

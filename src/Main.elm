@@ -1,19 +1,18 @@
 module Main exposing (main)
 
-import Accessory exposing (Accessory)
-import Arrow
-import ArrowLabels
-import ArrowLength
-import ArrowPart exposing (Part, PartType)
-import ArrowType exposing (ArrowType)
+import Arrow.Drawing as Arrow
+import Arrow.Labels as ArrowLabels
+import Arrow.Length as ArrowLength
+import Arrow.Part as ArrowPart exposing (Part, PartType)
+import Arrow.Single exposing (SingleArrow, Tag)
+import Arrow.Type as ArrowType exposing (ArrowType)
 import Bow exposing (Bow)
+import Bow.Accessory as Accessory exposing (Accessory)
 import Browser
 import Browser.Dom as Dom
 import Browser.Events exposing (onResize)
-import CurrentEnd
 import Dict exposing (Dict)
 import Distance exposing (Distance)
-import DistanceField
 import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, htmlAttribute, link, maximum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
@@ -21,25 +20,26 @@ import Element.Events
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import EquipmentPage
-import Format exposing (Format)
-import FormatForm
 import Html exposing (Html)
 import Html.Attributes as HtmlAttr
 import Html.Events
 import Json.Decode as Decode
-import NumberedPage
+import Page.Equipment as EquipmentPage
+import Page.FormatForm as FormatForm
+import Page.NumberedArrows as NumberedPage
 import Ports
+import Round.CurrentEnd as CurrentEnd
+import Round.Format as Format exposing (Format)
+import Round.Scorecard as Scorecard exposing (End)
 import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPreset, CustomSingle, Kind(..), Record, Store, TypeOf(..))
-import Scorecard exposing (End)
-import SingleArrow exposing (SingleArrow, Tag)
-import SizeField
 import Svg exposing (Svg)
 import Target exposing (Face, Rules)
 import Task
-import Theme exposing (Theme)
 import Time exposing (Posix)
 import Ui
+import Ui.DistanceField as DistanceField
+import Ui.SizeField as SizeField
+import Ui.Theme as Theme exposing (Theme)
 import Units exposing (Units)
 
 

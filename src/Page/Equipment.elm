@@ -1,12 +1,12 @@
-module EquipmentPage exposing (Model, Section(..), init, view)
+module Page.Equipment exposing (Model, Section(..), init, view)
 
 {-| To set up bows or accessories, with the categories and types of those. They are
 two pages that share their forms.
 -}
 
-import Accessory exposing (Accessory)
-import ArrowPart exposing (PartType)
+import Arrow.Part as ArrowPart exposing (PartType)
 import Bow exposing (Bow, Quantity(..), Unit)
+import Bow.Accessory as Accessory exposing (Accessory)
 import Dict
 import Element exposing (Element, alignRight, column, el, fill, minimum, none, padding, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border

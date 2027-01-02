@@ -3,8 +3,8 @@ module Ui exposing (Color(..), arrowNumber, background, border, button, card, ch
 {-| The look of the app: colors, buttons and score chips.
 -}
 
-import ArrowColor exposing (ArrowColor)
-import ArrowPart exposing (PartType)
+import Arrow.Color as ArrowColor exposing (ArrowColor)
+import Arrow.Part exposing (PartType)
 import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, padding, paddingXY, paragraph, px, rgb255, rgba255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
@@ -13,7 +13,7 @@ import Element.Input as Input
 import Element.Region as Region
 import Html.Attributes as HtmlAttr
 import Target exposing (Face, Rules)
-import Types exposing (Score)
+import Target.Types exposing (Score)
 
 
 {-| What a color is for. style.css has the colors themselves, for light and dark. They

@@ -1,4 +1,4 @@
-module Theme exposing (Theme(..), all, fromId, id, name)
+module Ui.Theme exposing (Theme(..), all, fromId, id, name)
 
 {-| Whether the app is light or dark. This is kept for each device, so it is not part
 of the data that is exported.

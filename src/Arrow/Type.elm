@@ -1,16 +1,16 @@
-module ArrowType exposing (ArrowType, Placed, decoder, describe, encode, fromTyped, parseDiameter, standard, toString)
+module Arrow.Type exposing (ArrowType, Placed, decoder, describe, encode, fromTyped, parseDiameter, standard, toString)
 
 {-| The arrows a shooter uses. The diameter matters for touching a line,
 the rest only for the rules of a round.
 -}
 
-import ArrowLength exposing (Length)
-import ArrowPart exposing (Part(..), PartType)
+import Arrow.Length as ArrowLength exposing (Length)
+import Arrow.Part as ArrowPart exposing (Part(..), PartType)
+import Arrow.Single exposing (Tag)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import SingleArrow exposing (Tag)
-import Types exposing (FloatPosition)
+import Target.Types exposing (FloatPosition)
 
 
 {-| The diameter is in millimetres.

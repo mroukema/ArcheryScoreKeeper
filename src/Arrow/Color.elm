@@ -1,4 +1,4 @@
-module ArrowColor exposing (ArrowColor, all, decoder, encode, name, onTop, toCss, toRgb, white)
+module Arrow.Color exposing (ArrowColor, all, decoder, encode, name, onTop, toCss, toRgb, white)
 
 {-| The color of a numbered arrow, for instance that of its nock or fletching.
 -}

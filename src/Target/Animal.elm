@@ -1,4 +1,4 @@
-module Animal exposing (Animal, Zone, bear, squirrel, zoneAt)
+module Target.Animal exposing (Animal, Zone, bear, squirrel, zoneAt)
 
 {-| Animal faces. The drawings are separate files; the zones here follow the
 white lines in them.
@@ -7,7 +7,7 @@ The scores are those of the first arrow in an NFAA or IFAA animal round.
 
 -}
 
-import Types exposing (ArrowSpec, FloatPosition, Score)
+import Target.Types exposing (ArrowSpec, FloatPosition, Score)
 
 
 {-| `href` is the drawing and `width` and `height` its size. The square with

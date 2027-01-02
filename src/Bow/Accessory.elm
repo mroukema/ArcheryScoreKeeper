@@ -1,9 +1,9 @@
-module Accessory exposing (Accessory, Preset, Shot, builtInKinds, decoder, encode, encodePreset, encodeShot, kindDecoder, presetDecoder, shotDecoder, toShot)
+module Bow.Accessory exposing (Accessory, Preset, Shot, builtInKinds, decoder, encode, encodePreset, encodeShot, kindDecoder, presetDecoder, shotDecoder, toShot)
 
 {-| What can be attached to a bow, such as a sight.
 -}
 
-import ArrowPart exposing (PartType)
+import Arrow.Part as ArrowPart exposing (PartType)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 

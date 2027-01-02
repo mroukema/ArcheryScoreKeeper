@@ -1,17 +1,17 @@
-module NumberedPage exposing (Model, init, view)
+module Page.NumberedArrows exposing (Model, init, view)
 
 {-| To number the arrows of a type, keep notes on each, and compare their
 results.
 -}
 
-import ArrowColor exposing (ArrowColor)
-import ArrowType
+import Arrow.Color as ArrowColor exposing (ArrowColor)
+import Arrow.Single as SingleArrow exposing (SingleArrow, WeightUnit)
+import Arrow.Type as ArrowType
 import Element exposing (Element, alignRight, column, el, fill, minimum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Rounds exposing (CustomArrow, CustomSingle, ShotResult, Store)
-import SingleArrow exposing (SingleArrow, WeightUnit)
 import Target exposing (Face)
 import Ui
 import Units exposing (Units)

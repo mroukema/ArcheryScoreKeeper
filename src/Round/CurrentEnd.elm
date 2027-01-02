@@ -1,24 +1,24 @@
-module CurrentEnd exposing (Model, Msg, Quiver, chooseArrow, chooseSingle, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, singleChoices, singles, subscriptions, update, useForAll, withQuivers)
+module Round.CurrentEnd exposing (Model, Msg, Quiver, chooseArrow, chooseSingle, finished, fromPlaced, isDragging, overlay, placed, removeArrow, rescore, scores, selectArrow, selectedArrow, singleChoices, singles, subscriptions, update, useForAll, withQuivers)
 
 {-| The end currently being shot: placing, selecting and dragging arrows on the
 target, and scoring them.
 -}
 
-import Arrow
-import ArrowLabels
-import ArrowType exposing (ArrowType, Placed)
+import Arrow.Drawing as Arrow
+import Arrow.Labels as ArrowLabels
+import Arrow.Single as SingleArrow exposing (Tag)
+import Arrow.Type exposing (ArrowType, Placed)
 import Browser.Dom as Dom
 import Browser.Events
 import Dict exposing (Dict)
 import Json.Decode as Decode
 import Process
-import SingleArrow exposing (Tag)
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
 import Svg.Events
 import Target exposing (Rules)
+import Target.Types exposing (ArrowSpec, FloatPosition, Score)
 import Task
-import Types exposing (ArrowSpec, FloatPosition, Score)
 
 
 

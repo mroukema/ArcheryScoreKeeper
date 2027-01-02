@@ -1,22 +1,22 @@
-module FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, view)
+module Page.FormatForm exposing (Model, Msg, blank, fromFormat, toFormat, update, view)
 
 {-| The form to put together a prescribed round.
 -}
 
-import ArrowPart exposing (PartType)
-import ArrowRules exposing (ArrowRules)
-import ArrowType
+import Arrow.Part as ArrowPart exposing (PartType)
+import Arrow.Rules as ArrowRules exposing (ArrowRules)
+import Arrow.Type as ArrowType
 import Bow
-import BowRules exposing (BowRules)
-import DistanceField
+import Bow.Rules as BowRules exposing (BowRules)
 import Element exposing (Element, alignRight, column, el, fill, none, paragraph, px, row, spacing, text, width, wrappedRow)
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
-import Format exposing (Format, Stage)
-import SizeField
+import Round.Format as Format exposing (Format, Stage)
 import Target exposing (Rules)
 import Ui
+import Ui.DistanceField as DistanceField
+import Ui.SizeField as SizeField
 import Units exposing (Units)
 
 

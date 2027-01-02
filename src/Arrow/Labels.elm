@@ -1,14 +1,14 @@
-module ArrowLabels exposing (Item, badge, most, view)
+module Arrow.Labels exposing (Item, badge, most, view)
 
 {-| The numbers of arrows on the target, next to the arrows.
 -}
 
-import ArrowColor
-import SingleArrow exposing (Tag)
+import Arrow.Color as ArrowColor
+import Arrow.Single exposing (Tag)
 import String exposing (fromFloat)
 import Svg exposing (Svg)
 import Svg.Attributes as SvgAttr
-import Types exposing (ArrowSpec, FloatPosition, ViewBox)
+import Target.Types exposing (ArrowSpec, FloatPosition, ViewBox)
 
 
 type alias Item =

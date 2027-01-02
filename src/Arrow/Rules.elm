@@ -1,10 +1,10 @@
-module ArrowRules exposing (ArrowRules, any, decoder, describe, encode, problems)
+module Arrow.Rules exposing (ArrowRules, any, decoder, describe, encode, problems)
 
 {-| Which arrows may be used in a prescribed round.
 -}
 
-import ArrowPart exposing (Part(..), PartType)
-import ArrowType exposing (ArrowType)
+import Arrow.Part as ArrowPart exposing (Part(..), PartType)
+import Arrow.Type exposing (ArrowType)
 import Decoding
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode

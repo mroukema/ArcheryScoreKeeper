@@ -1,4 +1,4 @@
-module ArrowLength exposing (Length, Unit(..), decoder, encode, fromTyped, toString, unitName, units)
+module Arrow.Length exposing (Length, Unit(..), decoder, encode, fromTyped, toString, unitName, units)
 
 {-| How long an arrow is. What exactly is measured is up to the archer.
 -}

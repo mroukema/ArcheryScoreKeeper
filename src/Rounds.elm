@@ -5,22 +5,22 @@ rounds the user made. The browser's storage and exported files have the same
 format.
 -}
 
-import Accessory exposing (Accessory)
-import ArrowPart exposing (Part, PartType)
-import ArrowRules
-import ArrowType exposing (ArrowType, Placed)
+import Arrow.Part as ArrowPart exposing (Part, PartType)
+import Arrow.Rules as ArrowRules
+import Arrow.Single as SingleArrow exposing (SingleArrow, Tag)
+import Arrow.Type as ArrowType exposing (ArrowType, Placed)
 import Bow exposing (Bow)
-import BowRules
+import Bow.Accessory as Accessory exposing (Accessory)
+import Bow.Rules as BowRules
 import Decoding
 import Dict exposing (Dict)
-import Format exposing (Format, Stage)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import Scorecard exposing (End, Scorecard)
-import SingleArrow exposing (SingleArrow, Tag)
+import Round.Format as Format exposing (Format, Stage)
+import Round.Scorecard as Scorecard exposing (End, Scorecard)
 import Target exposing (Face, Rules)
+import Target.Types exposing (Score)
 import Time exposing (Posix)
-import Types exposing (Score)
 import Units exposing (Units)
 
 
