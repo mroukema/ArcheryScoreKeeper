@@ -55,3 +55,7 @@ html .hover-background-accent-strong:hover { background-color: var(--accent-stro
 html .hover-border-accent:hover { border-color: var(--accent); }
 html .hover-border-danger:hover { border-color: var(--danger); }
 html .hover-font-accent-strong:hover { color: var(--accent-strong); }
+
+/* A long name on a button does not make the page wider than a phone. */
+html .wrapping-label { max-width: 100%; }
+html .wrapping-label * { white-space: normal; }

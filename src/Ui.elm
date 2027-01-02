@@ -178,7 +178,7 @@ primary =
 
 styledButton : List (Attribute msg) -> msg -> String -> Element msg
 styledButton style msg label =
-    Input.button (buttonShape ++ style)
+    Input.button (htmlAttribute (HtmlAttr.class "wrapping-label") :: buttonShape ++ style)
         { onPress = Just msg, label = el [ centerX, centerY ] (text label) }
 
 
@@ -315,8 +315,8 @@ labelledButton description =
 option : String -> List (Element msg) -> Element msg
 option name choices =
     Element.column [ width fill, spacing 8 ]
-        [ el [ Font.semiBold ] (text name)
-        , wrappedRow [ spacing 8 ] choices
+        [ paragraph [ Font.semiBold ] [ text name ]
+        , wrappedRow [ width fill, spacing 8 ] choices
         ]
 
 
