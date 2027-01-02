@@ -4,15 +4,17 @@ module NumberedPage exposing (Model, init, view)
 results.
 -}
 
+import ArrowColor exposing (ArrowColor)
 import ArrowType
 import Element exposing (Element, alignRight, column, el, fill, minimum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
 import Rounds exposing (CustomArrow, CustomSingle, ShotResult, Store)
-import SingleArrow exposing (SingleArrow, WeightUnit(..))
+import SingleArrow exposing (SingleArrow, WeightUnit)
 import Target exposing (Face)
 import Ui
+import Units exposing (Units)
 
 
 {-| `set` is the id of the type of arrows. `count` is how many to add at once,
@@ -37,6 +39,7 @@ type alias Draft =
     , description : String
     , notes : String
     , inUse : Bool
+    , color : Maybe ArrowColor
     }
 
 
@@ -45,15 +48,16 @@ init set =
     { set = set, draft = Nothing, count = "12", face = Nothing, deleting = False }
 
 
-toDraft : Maybe String -> SingleArrow -> Draft
-toDraft id single =
+toDraft : Units -> Maybe String -> SingleArrow -> Draft
+toDraft units id single =
     { id = id
     , label = single.label
     , weight = Maybe.withDefault "" (Maybe.map (.amount >> String.fromFloat) single.weight)
-    , unit = Maybe.withDefault Grains (Maybe.map .unit single.weight)
+    , unit = Maybe.withDefault (Units.weight units) (Maybe.map .unit single.weight)
     , description = single.description
     , notes = single.notes
     , inUse = single.inUse
+    , color = single.color
     }
 
 
@@ -77,7 +81,7 @@ fromDraft singles draft =
 
         ( Nothing, False ) ->
             SingleArrow.parseWeight draft.unit draft.weight
-                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.description) (String.trim draft.notes) draft.inUse)
+                |> Result.map (\weight -> SingleArrow label weight (String.trim draft.description) (String.trim draft.notes) draft.inUse draft.color)
 
 
 type alias Messages msg =
@@ -104,7 +108,7 @@ view messages store { arrow } model =
 
       else
         Ui.card [ padding 0, spacing 0, Element.clip ]
-            (List.map (\item -> singleRow (edit (Just (toDraft (Just item.id) item.single))) item) singles)
+            (List.map (\item -> singleRow (edit (Just (toDraft store.units (Just item.id) item.single))) item) singles)
     , case model.draft of
         Just draft ->
             form messages singles model draft
@@ -114,7 +118,7 @@ view messages store { arrow } model =
                 none
 
             else
-                Ui.button (edit (Just (toDraft Nothing (SingleArrow.plain (nextLabel singles))))) "Add an arrow"
+                Ui.button (edit (Just (toDraft store.units Nothing (SingleArrow.plain (nextLabel singles))))) "Add an arrow"
     , resultsCard messages store singles model
     ]
 
@@ -184,7 +188,7 @@ singleRow onEdit { single } =
         , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
         , Border.color Ui.colors.line
         ]
-        [ el [ width (shrink |> minimum 36), Font.bold, Font.size 18 ] (text single.label)
+        [ el [ width (shrink |> minimum 36) ] (Ui.arrowNumber [ Font.bold, Font.size 18 ] single)
         , el [ width fill ] (Ui.muted (String.join ", " details))
         , Ui.labelledButton ("Edit arrow " ++ single.label) onEdit "Edit"
         ]
@@ -212,6 +216,11 @@ form messages singles model draft =
             , placeholder = Nothing
             , label = Input.labelAbove [ Font.semiBold ] (text "Number")
             }
+        , Ui.option "Color"
+            (Ui.choice (draft.color == Nothing) (change { draft | color = Nothing }) "None"
+                :: List.map (\color -> Ui.colorChoice (draft.color == Just color) (change { draft | color = Just color }) color) ArrowColor.all
+            )
+        , Ui.muted "If you choose one, such as that of the nock, the arrow and its number have this color on the target."
         , Ui.option "Weight"
             (Input.text (width (px 100) :: Ui.decimalInputStyle)
                 { onChange = \weight -> change { draft | weight = weight }

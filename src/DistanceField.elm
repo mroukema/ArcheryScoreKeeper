@@ -3,7 +3,7 @@ module DistanceField exposing (Model, fromDistance, toDistance, view)
 {-| To type in a distance, which can be left empty.
 -}
 
-import Distance exposing (Distance, Unit(..))
+import Distance exposing (Distance, Unit)
 import Element exposing (Element, el, none, px, spacing, text, width, wrappedRow)
 import Element.Font as Font
 import Element.Input as Input
@@ -17,14 +17,16 @@ type alias Model =
     }
 
 
-fromDistance : Maybe Distance -> Model
-fromDistance maybeDistance =
+{-| The unit is for when there is no distance yet.
+-}
+fromDistance : Unit -> Maybe Distance -> Model
+fromDistance usualUnit maybeDistance =
     case maybeDistance of
         Just { amount, unit } ->
             { typed = String.fromInt amount, unit = unit }
 
         Nothing ->
-            { typed = "", unit = Metres }
+            { typed = "", unit = usualUnit }
 
 
 {-| Empty is no distance, which is fine. Anything that is not a distance is an

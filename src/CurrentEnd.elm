@@ -5,6 +5,7 @@ target, and scoring them.
 -}
 
 import Arrow
+import ArrowLabels
 import ArrowType exposing (ArrowType, Placed)
 import Browser.Dom as Dom
 import Browser.Events
@@ -846,8 +847,8 @@ so an arrow being aimed is drawn last and only added to the end when it is
 placed.
 
 -}
-overlay : Rules -> Model -> List (Svg Msg)
-overlay rules model =
+overlay : Bool -> Rules -> Model -> List (Svg Msg)
+overlay showLabels rules model =
     let
         aiming =
             Maybe.map .aiming model.press == Just True
@@ -876,6 +877,47 @@ overlay rules model =
                 _ ->
                     []
 
+        -- The one that follows the finger or mouse.
+        movingIndex =
+            case ( aimed, model.drag ) of
+                ( Just _, _ ) ->
+                    model.selected
+
+                ( Nothing, Just { index, moved } ) ->
+                    if moved then
+                        Just index
+
+                    else
+                        Nothing
+
+                ( Nothing, Nothing ) ->
+                    Nothing
+
+        ( movingShots, stillShots ) =
+            Dict.toList shots
+                |> List.partition (\( index, _ ) -> movingIndex == Just index)
+                |> Tuple.mapBoth (List.map Tuple.second) (List.map Tuple.second)
+
+        labels =
+            if showLabels then
+                ArrowLabels.view (Target.viewBox rules.face)
+                    { still = List.map toItem stillShots
+                    , moving = List.map toItem (movingShots ++ newArrow)
+                    }
+
+            else
+                []
+
+        aimedTag =
+            if showLabels then
+                List.head (List.filterMap .single (movingShots ++ newArrow))
+
+            else
+                Nothing
+
+        toItem shot =
+            { arrow = shot.arrow, single = shot.single }
+
         ( selected, others ) =
             Dict.toList shots
                 |> List.partition (\( index, _ ) -> model.selected == Just index)
@@ -894,11 +936,12 @@ overlay rules model =
         , Svg.Events.on "touchcancel" (Decode.succeed TouchCancelled)
         ]
         (clickArea
-            :: List.map touchArea (Dict.values shots)
+            :: labels
+            ++ List.map touchArea (Dict.values shots)
             ++ List.map (arrowView False) others
             ++ List.map (arrowView True) selected
-            ++ List.map (drawShot [ SvgAttr.pointerEvents "none" ] { selected = True, magnified = False }) newArrow
-            ++ (Maybe.map (lensView rules (Dict.values shots ++ newArrow)) model.lens
+            ++ List.map (drawShot [ SvgAttr.pointerEvents "none" ] True) newArrow
+            ++ (Maybe.map (lensView rules (Dict.values shots ++ newArrow) aimedTag) model.lens
                     |> Maybe.map List.singleton
                     |> Maybe.withDefault []
                )
@@ -916,8 +959,8 @@ secondTouch =
 {-| The target and arrows again, magnified in a circle clear of the finger. That
 is above it, sliding round to the side where there is no room above.
 -}
-lensView : Rules -> List Shot -> Lens -> Svg Msg
-lensView rules arrows { finger, point, top, pixel } =
+lensView : Rules -> List Shot -> Maybe Tag -> Lens -> Svg Msg
+lensView rules arrows aimedTag { finger, point, top, pixel } =
     let
         box =
             Target.viewBox rules.face
@@ -960,13 +1003,21 @@ lensView rules arrows { finger, point, top, pixel } =
         , circle [ SvgAttr.fill "white" ]
         , Svg.g [ SvgAttr.clipPath "url(#LensEdge)" ]
             [ Svg.g [ SvgAttr.transform (translate x y ++ " scale(3) " ++ translate -point.x -point.y) ]
-                (Target.view rules.face :: List.map (drawShot [] { selected = False, magnified = True }) arrows)
+                (Target.view rules.face :: List.map (drawShot [] False) arrows)
             ]
         , circle
             [ SvgAttr.fill "none"
             , SvgAttr.stroke "#555"
             , SvgAttr.strokeWidth (String.fromFloat (3 * pixel))
             ]
+
+        -- On the edge, where it covers none of what is magnified.
+        , case aimedTag of
+            Just tag ->
+                ArrowLabels.badge (7 * pixel) (FloatPosition x (y + radius)) tag
+
+            Nothing ->
+                Svg.text ""
         ]
 
 
@@ -1002,12 +1053,12 @@ touchArea { arrow } =
 
 arrowView : Bool -> ( Int, Shot ) -> Svg Msg
 arrowView selected ( index, shot ) =
-    drawShot [ onPress (PressedArrow index), onTouchStart ] { selected = selected, magnified = False } shot
+    drawShot [ onPress (PressedArrow index), onTouchStart ] selected shot
 
 
-drawShot : List (Svg.Attribute Msg) -> { selected : Bool, magnified : Bool } -> Shot -> Svg Msg
-drawShot attributes { selected, magnified } shot =
-    Arrow.arrow attributes { selected = selected, magnified = magnified, label = Maybe.map .label shot.single } shot.arrow
+drawShot : List (Svg.Attribute Msg) -> Bool -> Shot -> Svg Msg
+drawShot attributes selected shot =
+    Arrow.arrow attributes { selected = selected, color = Maybe.andThen .color shot.single } shot.arrow
 
 
 {-| preventDefault stops the browser selecting page text during a drag.

@@ -1,5 +1,6 @@
 module Arrow exposing (arrow)
 
+import ArrowColor exposing (ArrowColor)
 import Types exposing (ArrowSpec)
 import Svg exposing (Svg)
 import Svg.Attributes exposing (stroke, strokeWidth, fill, cx, cy, r, d, id, opacity, transform)
@@ -20,61 +21,27 @@ selectionHighlight radius =
         []
     ]
 
-arrowSvgView : Float -> Bool -> Bool -> List (Svg msg)
-arrowSvgView radius hasLabel selected =
+arrowSvgView : Float -> ArrowColor -> Bool -> List (Svg msg)
+arrowSvgView radius color selected =
     case selected of
         True ->
-            List.concat [ arrowBase radius hasLabel, selectionHighlight radius ]
+            List.concat [ arrowBase radius color, selectionHighlight radius ]
 
         False ->
-            arrowBase radius hasLabel
+            arrowBase radius color
 
 
-{-| An arrow with a label, such as its number, shows it in the middle. That is
-larger than most arrows, so `magnified` arrows have a smaller one.
--}
-arrow : List (Svg.Attribute msg) -> { selected : Bool, magnified : Bool, label : Maybe String } -> ArrowSpec -> Svg msg
-arrow attributes { selected, magnified, label } { radius, pos } =
+arrow : List (Svg.Attribute msg) -> { selected : Bool, color : Maybe ArrowColor } -> ArrowSpec -> Svg msg
+arrow attributes { selected, color } { radius, pos } =
     Svg.g
         (transform ("translate(" ++ fromFloat pos.x ++ ", " ++ fromFloat pos.y ++ ")")
             :: attributes
         )
-        (arrowSvgView radius (label /= Nothing) selected ++ labelView magnified label)
+        (arrowSvgView radius (Maybe.withDefault ArrowColor.white color) selected)
 
 
-labelView : Bool -> Maybe String -> List (Svg msg)
-labelView magnified label =
-    let
-        size =
-            if magnified then
-                1.1
-
-            else
-                2.8
-    in
-    case label of
-        Just shown ->
-            [ Svg.text_
-                [ Svg.Attributes.class "arrowLabel"
-                , Svg.Attributes.fontSize (fromFloat size)
-                , Svg.Attributes.fontWeight "bold"
-                , Svg.Attributes.textAnchor "middle"
-                , Svg.Attributes.dy ".36em"
-                , Svg.Attributes.pointerEvents "none"
-                , fill "black"
-                , stroke "white"
-                , strokeWidth (fromFloat (size * 0.22))
-                , Svg.Attributes.style "paint-order: stroke"
-                ]
-                [ Svg.text shown ]
-            ]
-
-        Nothing ->
-            []
-
-
-arrowBase : Float -> Bool -> List (Svg msg)
-arrowBase radius hasLabel =
+arrowBase : Float -> ArrowColor -> List (Svg msg)
+arrowBase radius color =
     let
         -- The cross stays inside the thinnest arrows.
         reach =
@@ -86,7 +53,7 @@ arrowBase radius hasLabel =
         -- On a large target an arrow can be too small to see.
         marker =
             if radius < 0.3 then
-                [ Svg.circle [ cx "0", cy "0", r "0.7", fill "white", opacity "0.5" ] []
+                [ Svg.circle [ cx "0", cy "0", r "0.7", fill (ArrowColor.toCss color), opacity "0.5" ] []
                 , Svg.circle [ cx "0", cy "0", r "0.7", fill "none", stroke "black", strokeWidth "0.1" ] []
                 ]
 
@@ -97,16 +64,11 @@ arrowBase radius hasLabel =
         [ cx "0"
         , cy "0"
         , r (fromFloat radius)
-        , fill "white"
+        , fill (ArrowColor.toCss color)
         , stroke "black"
         , line
         , id "arrowCircle"
         ]
         []
+    , Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke (ArrowColor.toCss (ArrowColor.onTop color)), line, id "Center" ] []
     ]
-        ++ (if hasLabel then
-                []
-
-            else
-                [ Svg.path [ d ("M -" ++ reach ++ " 0 L " ++ reach ++ " 0 M 0 -" ++ reach ++ " L 0 " ++ reach), stroke "black", line, id "Center" ] [] ]
-           )

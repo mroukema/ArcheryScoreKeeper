@@ -1,10 +1,11 @@
-module Ui exposing (button, card, chipButton, choice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
+module Ui exposing (arrowNumber, button, card, chipButton, choice, colorChoice, colors, dangerButton, decimalInputStyle, heading, inputStyle, labelledButton, linkButton, muted, notice, numberInputStyle, option, partChoices, primaryButton, scoreChip, xLineOption)
 
 {-| The look of the app: colors, buttons and score chips.
 -}
 
+import ArrowColor exposing (ArrowColor)
 import ArrowPart exposing (PartType)
-import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, shrink, spacing, text, width, wrappedRow)
+import Element exposing (Attribute, Element, centerX, centerY, el, fill, height, htmlAttribute, minimum, mouseOver, padding, paddingXY, paragraph, px, rgb255, rgba255, shrink, spacing, text, width, wrappedRow)
 import Element.Background as Background
 import Element.Border as Border
 import Element.Font as Font
@@ -158,6 +159,76 @@ choice chosen msg label =
         )
         msg
         label
+
+
+{-| One of the colors an arrow can have.
+-}
+colorChoice : Bool -> msg -> ArrowColor -> Element msg
+colorChoice chosen msg color =
+    Input.button
+        [ padding 3
+        , Border.rounded 24
+        , Border.width 3
+        , Border.color <|
+            if chosen then
+                colors.accent
+
+            else
+                rgba255 0 0 0 0
+        , Region.description (ArrowColor.name color)
+        , htmlAttribute
+            (HtmlAttr.attribute "aria-pressed" <|
+                if chosen then
+                    "true"
+
+                else
+                    "false"
+            )
+        ]
+        { onPress = Just msg
+        , label =
+            el
+                [ width (px 32)
+                , height (px 32)
+                , Border.rounded 16
+                , Border.width 1
+                , Border.color colors.muted
+                , Background.color (arrowColor color)
+                ]
+                Element.none
+        }
+
+
+arrowColor : ArrowColor -> Element.Color
+arrowColor color =
+    let
+        ( red, green, blue ) =
+            ArrowColor.toRgb color
+    in
+    rgb255 red green blue
+
+
+{-| The number of an arrow, on its color if it has one.
+-}
+arrowNumber : List (Attribute msg) -> { a | label : String, color : Maybe ArrowColor } -> Element msg
+arrowNumber attributes { label, color } =
+    el
+        (attributes
+            ++ (case color of
+                    Just used ->
+                        [ Background.color (arrowColor used)
+                        , Font.color (arrowColor (ArrowColor.onTop used))
+                        , Border.rounded 5
+                        , Border.width 1
+                        , Border.color colors.muted
+                        , paddingXY 5 1
+                        ]
+
+                    Nothing ->
+                        []
+               )
+        )
+        (text label)
 
 
 {-| For a button that shows only a symbol.
