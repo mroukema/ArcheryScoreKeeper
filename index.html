@@ -73,6 +73,10 @@
             }
         }
 
+        function menuIsOpen() {
+            return Boolean(history.state && history.state.menu);
+        }
+
         // What this tab last loaded or saved, to notice changes by another tab.
         var known = load(roundsKey);
 
@@ -83,6 +87,7 @@
                 legacy: load(legacyKey),
                 theme: appTheme.chosen,
                 page: location.hash,
+                menu: menuIsOpen(),
                 now: Date.now()
             }
         });
@@ -164,6 +169,26 @@
 
         app.ports.replacePage.subscribe(function (page) {
             location.replace(page);
+        });
+
+        app.ports.openMenu.subscribe(function () {
+            history.pushState({ menu: true }, "");
+        });
+
+        app.ports.closeMenu.subscribe(function () {
+            history.back();
+        });
+
+        app.ports.leaveMenu.subscribe(function (page) {
+            if ((location.hash || "#") === page) {
+                history.back();
+            } else {
+                location.replace(page);
+            }
+        });
+
+        window.addEventListener("popstate", function () {
+            app.ports.menuChanged.send(menuIsOpen());
         });
 
         window.addEventListener("hashchange", function () {

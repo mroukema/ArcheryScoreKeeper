@@ -1,4 +1,4 @@
-port module Ports exposing (download, keepUnreadable, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds, saveTheme, themeChanged)
+port module Ports exposing (closeMenu, download, keepUnreadable, leaveMenu, menuChanged, openMenu, pageChanged, pickFile, pickedFile, replacePage, roundsChanged, saveFailed, saveRounds, saveTheme, themeChanged)
 
 {-| Everything that needs the JavaScript in index.html.
 -}
@@ -44,6 +44,26 @@ port pageChanged : (String -> msg) -> Sub msg
 {-| Go to another page, without leaving the current one in the history.
 -}
 port replacePage : String -> Cmd msg
+
+
+{-| The open menu is a step in the history, so that the back button closes it.
+-}
+port openMenu : () -> Cmd msg
+
+
+{-| Go back to before it was opened.
+-}
+port closeMenu : () -> Cmd msg
+
+
+{-| Go to another page, which takes the place of the menu in the history.
+-}
+port leaveMenu : String -> Cmd msg
+
+
+{-| Whether it is open at this step in the history.
+-}
+port menuChanged : (Bool -> msg) -> Sub msg
 
 
 {-| Offer a file to the user.

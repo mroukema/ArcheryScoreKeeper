@@ -14,8 +14,10 @@ import CurrentEnd
 import Dict exposing (Dict)
 import Distance exposing (Distance)
 import DistanceField
-import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, link, maximum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
+import Element exposing (Element, alignRight, alignTop, centerX, centerY, column, el, fill, height, htmlAttribute, link, maximum, none, padding, paddingXY, paragraph, px, row, shrink, spacing, text, width, wrappedRow)
+import Element.Background as Background
 import Element.Border as Border
+import Element.Events
 import Element.Font as Font
 import Element.Input as Input
 import Element.Region as Region
@@ -23,6 +25,9 @@ import EquipmentPage
 import Format exposing (Format)
 import FormatForm
 import Html exposing (Html)
+import Html.Attributes as HtmlAttr
+import Html.Events
+import Json.Decode as Decode
 import NumberedPage
 import Ports
 import Rounds exposing (CustomAccessory, CustomArrow, CustomBow, CustomFormat, CustomPreset, CustomSingle, Kind(..), Record, Store, TypeOf(..))
@@ -60,6 +65,7 @@ type alias Flags =
     , legacy : Maybe String
     , theme : Maybe String
     , page : String
+    , menu : Bool
     , now : Int
     }
 
@@ -76,6 +82,7 @@ init flags =
             , zone = Time.utc
             , store = Rounds.empty
             , page = Home
+            , menu = flags.menu
             , arrow = Nothing
             , bow = Nothing
             , confirming = Nothing
@@ -117,6 +124,10 @@ type Msg
     | Ticked Posix
     | GotZone Time.Zone
     | PageChanged String
+    | OpenedMenu
+    | ClosedMenu
+    | LeftMenu String
+    | MenuChanged Bool
     | RoundsChanged String
     | SaveFailed
     | StartedRound Kind
@@ -206,6 +217,7 @@ type alias Model =
     , arrow : Maybe ArrowType
     , bow : Maybe (Maybe String)
     , confirming : Maybe Question
+    , menu : Bool
     , imported : Maybe String
     , unreadable : Maybe String
     , saveFailed : Bool
@@ -215,6 +227,8 @@ type alias Model =
 
 type Page
     = Home
+    | FinishedRounds
+    | SettingsPage
     | NewRound
     | BuildPage Draft
     | ArrowsPage ArrowForms
@@ -396,6 +410,21 @@ roundUrl id =
     roundPrefix ++ id
 
 
+homeUrl : String
+homeUrl =
+    "#"
+
+
+finishedUrl : String
+finishedUrl =
+    "#finished"
+
+
+settingsUrl : String
+settingsUrl =
+    "#settings"
+
+
 newRoundUrl : String
 newRoundUrl =
     "#new"
@@ -439,6 +468,12 @@ openPage url model =
         page =
             if url == newRoundUrl then
                 NewRound
+
+            else if url == finishedUrl then
+                FinishedRounds
+
+            else if url == settingsUrl then
+                SettingsPage
 
             else if url == arrowsUrl then
                 ArrowsPage noArrowForms
@@ -491,6 +526,39 @@ update msg model =
 
         GotZone zone ->
             ( { model | zone = zone }, Cmd.none )
+
+        OpenedMenu ->
+            if model.menu then
+                ( model, Cmd.none )
+
+            else
+                ( { model | menu = True }, Cmd.batch [ Ports.openMenu (), focusOn closeMenuId ] )
+
+        ClosedMenu ->
+            if model.menu then
+                ( { model | menu = False }, Cmd.batch [ Ports.closeMenu (), focusOn menuButtonId ] )
+
+            else
+                ( model, Cmd.none )
+
+        LeftMenu url ->
+            if model.menu then
+                ( { model | menu = False }, Ports.leaveMenu url )
+
+            else
+                ( model, Cmd.none )
+
+        MenuChanged isOpen ->
+            ( { model | menu = isOpen }
+            , if isOpen == model.menu then
+                Cmd.none
+
+              else if isOpen then
+                focusOn closeMenuId
+
+              else
+                focusOn menuButtonId
+            )
 
         PageChanged url ->
             ( openPage url model, scrollToTop )
@@ -1411,6 +1479,12 @@ subscriptions model =
         [ onResize WindowResize
         , Time.every 10000 Ticked
         , Ports.pageChanged PageChanged
+        , Ports.menuChanged MenuChanged
+        , if model.menu then
+            Browser.Events.onKeyDown (Decode.field "key" Decode.string |> Decode.andThen closesMenu)
+
+          else
+            Sub.none
         , Ports.roundsChanged RoundsChanged
         , Ports.themeChanged ThemeChanged
         , Ports.saveFailed (\_ -> SaveFailed)
@@ -1424,6 +1498,15 @@ subscriptions model =
         ]
 
 
+closesMenu : String -> Decode.Decoder Msg
+closesMenu key =
+    if key == "Escape" then
+        Decode.succeed ClosedMenu
+
+    else
+        Decode.fail "Another key"
+
+
 
 -- View
 
@@ -1435,6 +1518,11 @@ view model =
         , Ui.font Ui.Ink
         , Font.size 16
         , Font.family [ Font.typeface "system-ui", Font.typeface "-apple-system", Font.typeface "Segoe UI", Font.typeface "Roboto", Font.sansSerif ]
+        , if model.menu then
+            Element.inFront (menuPanel model)
+
+          else
+            width fill
         ]
     <|
         case model.viewport of
@@ -1446,27 +1534,44 @@ view model =
                     screen =
                         { width = floor viewport.width, height = floor viewport.height }
                 in
-                case ( model.page, currentRound model ) of
-                    ( _, Just ( open, record ) ) ->
-                        roundPage screen model open record
+                el
+                    (width fill
+                        :: (if model.menu then
+                                -- Keyboards and screen readers then stay in the menu.
+                                [ htmlAttribute (HtmlAttr.attribute "inert" "") ]
 
-                    ( NewRound, _ ) ->
-                        newRoundPage model
+                            else
+                                []
+                           )
+                    )
+                <|
+                    case ( model.page, currentRound model ) of
+                        ( _, Just ( open, record ) ) ->
+                            roundPage screen model open record
 
-                    ( BuildPage draft, _ ) ->
-                        buildPage model draft
+                        ( NewRound, _ ) ->
+                            newRoundPage model
 
-                    ( ArrowsPage forms, _ ) ->
-                        arrowsPage model forms
+                        ( BuildPage draft, _ ) ->
+                            buildPage model draft
 
-                    ( NumberedPage page, _ ) ->
-                        numberedPage model page
+                        ( ArrowsPage forms, _ ) ->
+                            arrowsPage model forms
 
-                    ( EquipmentPage page, _ ) ->
-                        equipmentPage model page
+                        ( NumberedPage page, _ ) ->
+                            numberedPage model page
 
-                    _ ->
-                        homePage model
+                        ( EquipmentPage page, _ ) ->
+                            equipmentPage model page
+
+                        ( SettingsPage, _ ) ->
+                            settingsPage model
+
+                        ( FinishedRounds, _ ) ->
+                            finishedPage model
+
+                        _ ->
+                            homePage model
 
 
 type alias Screen =
@@ -1486,21 +1591,149 @@ saveWarning : Model -> Element Msg
 saveWarning model =
     if model.saveFailed then
         Ui.notice
-            [ paragraph [] [ text "This browser could not save your last change. Export your rounds from the home screen before closing the app." ] ]
+            [ paragraph [] [ text "This browser could not save your last change. Export your rounds under Settings before closing the app." ] ]
 
     else
         none
 
 
+{-| The top of every page.
+-}
+topBar : Element Msg -> Element Msg
+topBar content =
+    row [ width fill, spacing 12 ]
+        [ el [ width fill ] content
+        , Input.button
+            [ alignRight
+            , paddingXY 0 12
+            , Ui.font Ui.Accent
+            , Ui.hoverFont Ui.AccentStrong
+            , htmlAttribute (HtmlAttr.id menuButtonId)
+            , htmlAttribute (HtmlAttr.attribute "aria-haspopup" "dialog")
+            ]
+            { onPress = Just OpenedMenu
+            , label =
+                row [ spacing 8 ]
+                    [ column [ spacing 4, centerY ] (List.repeat 3 (el [ width (px 18), height (px 2), Ui.background Ui.Accent ] none))
+                    , text "Menu"
+                    ]
+            }
+        ]
+
+
 backLink : String -> String -> Element Msg
 backLink url name =
-    link [ paddingXY 0 12, Ui.font Ui.Accent, Ui.hoverFont Ui.AccentStrong ]
-        { url = url, label = text ("‹ " ++ name) }
+    topBar <|
+        link [ paddingXY 0 12, Ui.font Ui.Accent, Ui.hoverFont Ui.AccentStrong ]
+            { url = url, label = text ("‹ " ++ name) }
 
 
 title : String -> Element msg
 title content =
     paragraph [ Region.heading 1, Font.size 24, Font.bold ] [ text content ]
+
+
+
+-- Menu
+
+
+menuButtonId : String
+menuButtonId =
+    "MenuButton"
+
+
+closeMenuId : String
+closeMenuId =
+    "CloseMenu"
+
+
+focusOn : String -> Cmd Msg
+focusOn id =
+    Task.attempt (\_ -> NoOp) (Dom.focus id)
+
+
+{-| On the right, in front of the page. Pressing beside it closes it.
+-}
+menuPanel : Model -> Element Msg
+menuPanel model =
+    let
+        item url name isCurrent =
+            link
+                ([ width fill
+                 , paddingXY 12 14
+                 , Border.rounded 8
+                 , Ui.font Ui.Accent
+                 , Ui.hoverBackground Ui.Page
+                 , htmlAttribute (Html.Events.preventDefaultOn "click" (Decode.succeed ( LeftMenu url, True )))
+                 ]
+                    ++ (if isCurrent then
+                            [ Ui.background Ui.Page, Font.semiBold, htmlAttribute (HtmlAttr.attribute "aria-current" "page") ]
+
+                        else
+                            []
+                       )
+                )
+                { url = url, label = text name }
+
+        isSection section =
+            case model.page of
+                EquipmentPage page ->
+                    page.section == section
+
+                _ ->
+                    False
+
+        isArrows =
+            case model.page of
+                ArrowsPage _ ->
+                    True
+
+                NumberedPage _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    row [ width fill, height fill ]
+        [ el [ width fill, height fill, Background.color (Element.rgba 0 0 0 0.5), Element.Events.onClick ClosedMenu ] none
+        , column
+            [ width (px 290)
+            , height fill
+            , padding 12
+            , spacing 16
+            , Ui.background Ui.Surface
+            , Element.scrollbarY
+            , htmlAttribute (HtmlAttr.style "overscroll-behavior" "contain")
+            , htmlAttribute (HtmlAttr.attribute "role" "dialog")
+            , htmlAttribute (HtmlAttr.attribute "aria-modal" "true")
+            , Region.description "Menu"
+            ]
+            [ row [ width fill ]
+                [ el [ paddingXY 12 0 ] (Ui.heading "Menu")
+                , Input.button
+                    [ alignRight, padding 12, Ui.font Ui.Accent, Ui.hoverFont Ui.AccentStrong, htmlAttribute (HtmlAttr.id closeMenuId) ]
+                    { onPress = Just ClosedMenu, label = text "Close" }
+                ]
+            , column [ width fill, Region.navigation ]
+                [ item homeUrl "Home" (model.page == Home)
+                , item newRoundUrl "New round" (model.page == NewRound)
+                , item arrowsUrl "Arrows" isArrows
+                , item bowsUrl "Bows" (isSection EquipmentPage.Bows)
+                , item accessoriesUrl "Accessories" (isSection EquipmentPage.Accessories)
+                , item settingsUrl "Settings" (model.page == SettingsPage)
+                ]
+            , column
+                [ width fill
+                , paddingXY 12 16
+                , spacing 16
+                , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+                , Ui.border Ui.Line
+                ]
+                [ themeOption model.theme
+                , labelOption model.store
+                ]
+            ]
+        ]
 
 
 
@@ -1512,10 +1745,13 @@ homePage model =
     let
         ( finished, unfinished ) =
             List.partition .finished (Rounds.newestFirst model.store)
+
+        shown =
+            5
     in
     narrowPage
         -- Without serifs the first letter looks like an L.
-        [ el [ paddingXY 0 12, Font.family [ Font.typeface "Georgia", Font.typeface "Noto Serif", Font.serif ] ] (title "Iocheaira")
+        [ topBar (el [ width fill, paddingXY 0 12, Font.family [ Font.typeface "Georgia", Font.typeface "Noto Serif", Font.serif ] ] (title "Iocheaira"))
         , saveWarning model
         , unreadableWarning model
         , Ui.linkButton newRoundUrl "Start a new round"
@@ -1523,67 +1759,80 @@ homePage model =
             none
 
           else
-            roundList model "In progress" unfinished
+            listCard "In progress" (List.map (roundLink model.zone) unfinished)
         , if List.isEmpty finished then
             Ui.card []
                 [ Ui.heading "Finished rounds"
-                , Ui.muted "Rounds you finish are kept here."
+                , Ui.muted "Rounds you finish are kept here. If you have an export from another device, you can import it under Settings."
                 ]
 
           else
-            roundList model "Finished rounds" finished
-        , Ui.card []
-            [ row [ width fill, spacing 12 ]
-                [ column [ width fill, spacing 6 ]
-                    [ Ui.heading "Your arrows"
-                    , Ui.muted ("Default: " ++ ArrowType.toString (Rounds.defaultArrow model.store))
-                    ]
-                , arrowsLink
-                ]
-            ]
-        , Ui.card []
-            [ row [ width fill, spacing 12 ]
-                [ column [ width fill, spacing 6 ]
-                    [ Ui.heading "Your bows"
-                    , Ui.muted <|
-                        case Rounds.bowFor model.store model.store.defaultBow of
-                            Just bow ->
-                                "Default: " ++ Bow.toString bow
-
-                            Nothing ->
-                                if Dict.isEmpty model.store.bows then
-                                    "Keep track of which bow you shoot with"
-
-                                else
-                                    plural (Dict.size model.store.bows) "bow"
-                    ]
-                , bowsLink
-                ]
-            ]
-        , Ui.card []
-            [ row [ width fill, spacing 12 ]
-                [ column [ width fill, spacing 6 ]
-                    [ Ui.heading "Your accessories"
-                    , Ui.muted <|
-                        if Dict.isEmpty model.store.accessories then
-                            "Sights, stabilizers and more for your bows"
+            listCard "Finished rounds" <|
+                List.map (roundLink model.zone) (List.take shown finished)
+                    ++ (if List.length finished > shown then
+                            [ rowLink finishedUrl (el [ centerX, Ui.font Ui.Accent ] (text ("Show all " ++ String.fromInt (List.length finished)))) ]
 
                         else
-                            String.join ", " <|
-                                plural (Dict.size model.store.accessories) "accessory"
-                                    :: (if Dict.isEmpty model.store.presets then
-                                            []
+                            []
+                       )
+        , kitCard model.store
+        ]
 
-                                        else
-                                            [ plural (Dict.size model.store.presets) "preset" ]
-                                       )
+
+finishedPage : Model -> Element Msg
+finishedPage model =
+    narrowPage
+        [ backLink homeUrl "Home"
+        , title "Finished rounds"
+        , saveWarning model
+        , case List.filter .finished (Rounds.newestFirst model.store) of
+            [] ->
+                Ui.muted "Rounds you finish are kept here."
+
+            finished ->
+                listCard "" (List.map (roundLink model.zone) finished)
+        ]
+
+
+kitCard : Store -> Element Msg
+kitCard store =
+    let
+        item url name about =
+            rowLink url <|
+                row [ width fill, spacing 12 ]
+                    [ column [ width fill, spacing 6 ]
+                        [ el [ Font.semiBold ] (text name)
+                        , Ui.muted about
+                        ]
+                    , el [ alignRight, Ui.font Ui.Accent ] (text "›")
                     ]
-                , link [ alignRight, padding 12, Ui.font Ui.Accent, Region.description "Manage your accessories" ]
-                    { url = accessoriesUrl, label = text "Manage" }
-                ]
-            ]
-        , settingsCard model.theme model.store
-        , dataCard model
+    in
+    listCard "Your kit"
+        [ item arrowsUrl "Arrows" ("Default: " ++ ArrowType.toString (Rounds.defaultArrow store))
+        , item bowsUrl "Bows" <|
+            case Rounds.bowFor store store.defaultBow of
+                Just bow ->
+                    "Default: " ++ Bow.toString bow
+
+                Nothing ->
+                    if Dict.isEmpty store.bows then
+                        "Keep track of which bow you shoot with"
+
+                    else
+                        plural (Dict.size store.bows) "bow"
+        , item accessoriesUrl "Accessories" <|
+            if Dict.isEmpty store.accessories then
+                "Sights, stabilizers and more for your bows"
+
+            else
+                String.join ", " <|
+                    plural (Dict.size store.accessories) "accessory"
+                        :: (if Dict.isEmpty store.presets then
+                                []
+
+                            else
+                                [ plural (Dict.size store.presets) "preset" ]
+                           )
         ]
 
 
@@ -1592,7 +1841,7 @@ unreadableWarning model =
     case model.unreadable of
         Just _ ->
             Ui.notice
-                [ paragraph [] [ text "The rounds saved in this browser could not be read. Download a copy now so they are not lost, then import your latest export if you have one." ]
+                [ paragraph [] [ text "The rounds saved in this browser could not be read. Download a copy now so they are not lost, then import your latest export under Settings if you have one." ]
                 , Ui.button DownloadedUnreadable "Download a copy"
                 ]
 
@@ -1600,27 +1849,111 @@ unreadableWarning model =
             none
 
 
-settingsCard : Theme -> Store -> Element Msg
-settingsCard theme store =
-    Ui.card []
-        [ Ui.heading "Settings"
-        , Ui.option "Appearance"
-            (List.map (\other -> Ui.choice (theme == other) (ChoseTheme other) (Theme.name other)) Theme.all)
-        , Ui.muted <|
-            if theme == Theme.Auto then
-                "Light or dark, like your device."
+{-| Rows with a line between them. The name can be empty.
+-}
+listCard : String -> List (Element Msg) -> Element Msg
+listCard name rows =
+    Ui.card [ padding 0, spacing 0, Element.clip ] <|
+        if name == "" then
+            rows
 
-            else
-                "This is only for this device."
-        , Ui.option "Units"
-            (List.map (\units -> Ui.choice (store.units == units) (ChoseUnits units) (Units.name units)) Units.all)
-        , Ui.muted (Units.describe store.units)
-        , if Dict.isEmpty store.singles then
-            none
+        else
+            el [ padding 12 ] (Ui.heading name) :: rows
 
-          else
-            labelSwitch store
+
+{-| A row of a card that goes to another page.
+-}
+rowLink : String -> Element Msg -> Element Msg
+rowLink url content =
+    link
+        [ width fill
+        , paddingXY 12 14
+        , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+        , Ui.border Ui.Line
+        , Ui.hoverBackground Ui.Page
         ]
+        { url = url, label = content }
+
+
+roundLink : Time.Zone -> Record -> Element Msg
+roundLink zone record =
+    rowLink (roundUrl record.id) <|
+        row [ width fill, spacing 12 ]
+            [ column [ width fill, spacing 6 ]
+                [ paragraph [ Font.semiBold ] [ text (roundName record) ]
+                , Ui.muted (startedAt zone record)
+                , case ( record.kind, spots record ) of
+                    ( Free, [ spot ] ) ->
+                        Ui.muted (Target.describe spot)
+
+                    ( Free, _ :: _ ) ->
+                        Ui.muted "Several targets, sizes or distances"
+
+                    _ ->
+                        none
+                , Ui.muted <|
+                    case record.kind of
+                        Free ->
+                            plural (Dict.size record.scorecard) "end" ++ ", " ++ plural (Scorecard.arrowCount record.scorecard) "arrow"
+
+                        Prescribed format ->
+                            String.fromInt (Dict.size record.scorecard) ++ " of " ++ plural (Format.endCount format) "end"
+                ]
+            , column [ alignRight, spacing 6 ]
+                [ el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ]
+                    (text (String.fromInt (Scorecard.total record.scorecard)))
+                , el [ alignRight, Font.size 14, Ui.font Ui.Muted ]
+                    (text (String.fromInt (Scorecard.xCount record.scorecard) ++ " X"))
+                ]
+            ]
+
+
+
+-- Settings
+
+
+settingsPage : Model -> Element Msg
+settingsPage model =
+    narrowPage
+        [ backLink homeUrl "Home"
+        , title "Settings"
+        , saveWarning model
+        , Ui.card [ spacing 16 ]
+            [ column [ width fill, spacing 8 ]
+                [ themeOption model.theme
+                , Ui.muted <|
+                    if model.theme == Theme.Auto then
+                        "Light or dark, like your device."
+
+                    else
+                        "This is only for this device."
+                ]
+            , column [ width fill, spacing 8 ]
+                [ Ui.option "Units"
+                    (List.map (\units -> Ui.choice (model.store.units == units) (ChoseUnits units) (Units.name units)) Units.all)
+                , Ui.muted (Units.describe model.store.units)
+                ]
+            , labelOption model.store
+            ]
+        , dataCard model
+        ]
+
+
+themeOption : Theme -> Element Msg
+themeOption theme =
+    Ui.option "Appearance"
+        (List.map (\other -> Ui.choice (theme == other) (ChoseTheme other) (Theme.name other)) Theme.all)
+
+
+{-| Only if there are numbered arrows.
+-}
+labelOption : Store -> Element Msg
+labelOption store =
+    if Dict.isEmpty store.singles then
+        none
+
+    else
+        labelSwitch store
 
 
 dataCard : Model -> Element Msg
@@ -1645,56 +1978,6 @@ dataCard model =
         ]
 
 
-roundList : Model -> String -> List Record -> Element Msg
-roundList model name records =
-    Ui.card [ padding 0, spacing 0, Element.clip ]
-        (el [ padding 12 ] (Ui.heading name)
-            :: List.map (roundLink model.zone) records
-        )
-
-
-roundLink : Time.Zone -> Record -> Element Msg
-roundLink zone record =
-    link
-        [ width fill
-        , paddingXY 12 14
-        , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
-        , Ui.border Ui.Line
-        , Ui.hoverBackground Ui.Page
-        ]
-        { url = roundUrl record.id
-        , label =
-            row [ width fill, spacing 12 ]
-                [ column [ width fill, spacing 6 ]
-                    [ paragraph [ Font.semiBold ] [ text (roundName record) ]
-                    , Ui.muted (startedAt zone record)
-                    , case ( record.kind, spots record ) of
-                        ( Free, [ spot ] ) ->
-                            Ui.muted (Target.describe spot)
-
-                        ( Free, _ :: _ ) ->
-                            Ui.muted "Several targets, sizes or distances"
-
-                        _ ->
-                            none
-                    , Ui.muted <|
-                        case record.kind of
-                            Free ->
-                                plural (Dict.size record.scorecard) "end" ++ ", " ++ plural (Scorecard.arrowCount record.scorecard) "arrow"
-
-                            Prescribed format ->
-                                String.fromInt (Dict.size record.scorecard) ++ " of " ++ plural (Format.endCount format) "end"
-                    ]
-                , column [ alignRight, spacing 6 ]
-                    [ el [ alignRight, Font.size 22, Font.bold, Font.variant Font.tabularNumbers ]
-                        (text (String.fromInt (Scorecard.total record.scorecard)))
-                    , el [ alignRight, Font.size 14, Ui.font Ui.Muted ]
-                        (text (String.fromInt (Scorecard.xCount record.scorecard) ++ " X"))
-                    ]
-                ]
-        }
-
-
 
 -- Arrows
 
@@ -1714,7 +1997,7 @@ bowsLink =
 equipmentPage : Model -> EquipmentPage.Model -> Element Msg
 equipmentPage model page =
     narrowPage
-        ([ backLink "#" "Home"
+        ([ backLink homeUrl "Home"
          , title <|
             case page.section of
                 EquipmentPage.Bows ->
@@ -1888,7 +2171,7 @@ arrowsPage model forms =
                 ]
     in
     narrowPage
-        [ backLink "#" "Home"
+        [ backLink homeUrl "Home"
         , title "Your arrows"
         , saveWarning model
         , Ui.muted "The diameter decides whether an arrow touches a line. New rounds use the default arrows, and you can choose others for each round."
@@ -2181,7 +2464,7 @@ newRoundPage model =
                 |> List.sortBy (.format >> .name >> String.toLower)
     in
     narrowPage
-        [ backLink "#" "Home"
+        [ backLink homeUrl "Home"
         , title "New round"
         , Ui.card []
             [ arrowOption (Rounds.arrowChoices model.store) ChoseArrowForNext (nextArrow model)
@@ -2262,7 +2545,7 @@ formatRow arrow bow customId format =
                         problem ("Not with " ++ Bow.toString used ++ ": " ++ String.join ", " bowProblems ++ ". Choose another bow above, or change this one.")
 
                     Nothing ->
-                        problem "Choose the bow you shoot it with first. You can add yours under Your bows on the home page."
+                        problem "Choose the bow you shoot it with first. You can add yours under Bows in the menu."
             ]
         , case customId of
             Just id ->
@@ -2338,7 +2621,7 @@ roundPage screen model open record =
         header =
             column [ width fill, paddingXY 12 0, spacing 4 ]
                 [ saveWarning model
-                , backLink "#" "Home"
+                , backLink homeUrl "Home"
                 , title (roundName record)
                 , Ui.muted <|
                     case record.kind of
